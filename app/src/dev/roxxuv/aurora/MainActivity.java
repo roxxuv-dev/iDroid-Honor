@@ -63,6 +63,7 @@ public final class MainActivity extends Activity {
     };
     private Kernel.EndListener end;  // Kernel.onEnd while this activity is the one
     private BootHelp bootHelp;
+    private BootLogOverlay bootLogs;
     private boolean watch;
     private boolean mac;
     private android.widget.FrameLayout macRoot;
@@ -259,6 +260,7 @@ public final class MainActivity extends Activity {
         if (device == Device.PHONE) {
             quickActions = new GuestQuickActions(this, panel);
             bootHelp = new BootHelp(this);
+            bootLogs = new BootLogOverlay(this);
         }
         if (savedInstanceState == null) handleQuickActions(getIntent());
         UpdateCheck.onLaunch(this);  // a newer release on GitHub: offered in a dialog
