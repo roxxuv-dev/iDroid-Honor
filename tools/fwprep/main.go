@@ -36,6 +36,8 @@ func main() {
 	switch os.Args[1] {
 	case "install":
 		err = install(os.Args[2:])
+	case "import-root":
+		err = importRoot(os.Args[2:])
 	case "ls":
 		err = ls(os.Args[2:])
 	case "extract":
@@ -68,6 +70,7 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, `usage: fwprep install -firmware DIR -root DIR -ikernel PATH [-device MODEL]
+       fwprep import-root -root EMPTY_DIR  (read a gzip tar backup from stdin)
        fwprep ls IMAGE [PATH]
        fwprep extract IMAGE DEST [PATH]
        fwprep decrypt IMAGE.aea OUT

@@ -562,7 +562,8 @@ public final class SetupActivity extends Activity {
         return Kernel.hasFirmware(this) + "/" + FirmwareDownload.downloaded(this) + "/" + DownloadService.running()
                 + "/" + (s.phase == FirmwareDownload.Phase.FAILED) + "/" + DownloadService.installing()
                 + "/" + FirmwareInstall.status.phase + "/" + DownloadService.localRunning()
-                + "/" + (FirmwareDownload.have(this) == 0) + "/" + hasStaging();
+                + "/" + (FirmwareDownload.have(this) == 0) + "/" + hasStaging()
+                + "/" + FirmwareBackupImport.status.phase + "/" + FirmwareBackupImport.status.done;
     }
 
     private boolean hasStaging() {
@@ -608,6 +609,17 @@ public final class SetupActivity extends Activity {
         Device device = Device.current(this);
         text(body, getString(R.string.firmware_body, device.version, device.build, device.name, total, device.system), 16, WHITE);
         offerCleanup();
+        if (DownloadService.backupImporting()) {
+            text(body, getString(R.string.backup_import_running), 15, WHITE);
+            progress = ui.progress(body, dp(20));
+            progressText = text(body, "", 15, WHITE);
+            progressDetail = text(body, "", 14, GREY);
+            button(body, getString(R.string.backup_import_cancel), v -> DownloadService.pause(this));
+            updateProgress();
+            return;
+        }
+        if (!DownloadService.running() && FirmwareBackupImport.status.phase == FirmwareBackupImport.Phase.FAILED)
+            text(body, getString(R.string.backup_import_failed, FirmwareBackupImport.status.error), 15, RED);
         if (DownloadService.localRunning()) {
             text(body, getString(R.string.local_install), 15, WHITE);
             progress = ui.progress(body, dp(20));
@@ -619,6 +631,19 @@ public final class SetupActivity extends Activity {
         }
         if (!DownloadService.running() && FirmwareInstall.status.phase == FirmwareInstall.Phase.FAILED)
             text(body, FirmwareInstall.status.error, 15, RED);
+        if (!DownloadService.running() && device == Device.PHONE && !FirmwareDownload.downloaded(this)
+                && FirmwareDownload.have(this) == 0 && !FirmwareStaging.exists(Kernel.home(this))) {
+            if (Setup.freeStorage(this) >= FirmwareBackupImport.MIN_FREE_BYTES) {
+                button(body, getString(R.string.backup_import_open), v -> {
+                    Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
+                    pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivityForResult(pick, 43);
+                });
+                text(body, getString(R.string.backup_import_note), 14, GREY);
+            } else {
+                text(body, getString(R.string.backup_import_no_space), 14, AMBER);
+            }
+        }
         if (!DownloadService.running() && !FirmwareDownload.downloaded(this)
                 && FirmwareDownload.have(this) == 0 && Setup.storageOkLocal(this)) {
             button(body, getString(R.string.local_open), v -> {
@@ -703,6 +728,14 @@ public final class SetupActivity extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == 43 && result == RESULT_OK && data != null && data.getData() != null
+                && !DownloadService.running() && !Kernel.hasFirmware(this)
+                && !FirmwareDownload.downloaded(this) && FirmwareDownload.have(this) == 0
+                && Device.current(this) == Device.PHONE && !FirmwareStaging.exists(Kernel.home(this))) {
+            DownloadService.startBackup(this, data.getData());
+            main.postDelayed(this::render, 100);
+            return;
+        }
         if (request == 42 && result == RESULT_OK && data != null && data.getData() != null
                 && !DownloadService.running() && !Kernel.hasFirmware(this)
                 && !FirmwareDownload.downloaded(this) && FirmwareDownload.have(this) == 0
@@ -714,6 +747,17 @@ public final class SetupActivity extends Activity {
 
     private void updateProgress() {
         if (progress == null) return;
+        if (DownloadService.backupImporting()) {
+            FirmwareBackupImport.Status b = FirmwareBackupImport.status;
+            int permille = b.total > 0 ? (int) Math.min(1000, b.done * 1000 / b.total) : 0;
+            progress.setProgress(permille);
+            progressText.setText(b.total > 0
+                    ? getString(R.string.backup_import_progress, Setup.bytes(b.done), Setup.bytes(b.total))
+                    : Setup.bytes(b.done));
+            progressDetail.setText(getString(R.string.backup_import_running));
+            progressDetail.setTextColor(GREY);
+            return;
+        }
         if (DownloadService.installing() || FirmwareDownload.downloaded(this) || DownloadService.localRunning()) {
             FirmwareInstall.Status i = FirmwareInstall.status;
             boolean on = DownloadService.installing();

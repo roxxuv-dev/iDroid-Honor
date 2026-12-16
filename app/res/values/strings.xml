@@ -85,6 +85,13 @@
     <string name="vendor_hint">On some phones (Xiaomi, Huawei, OPPO, vivo…) also allow Aurora to auto-start and to run in the background in the system\'s app settings.</string>
 
     <string name="firmware_title">iOS firmware</string>
+    <string name="backup_import_open">Import existing iDroid backup</string>
+    <string name="backup_import_note">Choose idroid-backup.tar.gz from Downloads/firmware. Aurora reads it without changing the archive and restores it into Aurora's own storage. Keep at least 30 GB free.</string>
+    <string name="backup_import_running">Importing the existing iDroid backup. Keep the phone charged.</string>
+    <string name="backup_import_progress">%1$s copied of %2$s</string>
+    <string name="backup_import_failed">Backup import failed: %1$s</string>
+    <string name="backup_import_cancel">Cancel import</string>
+    <string name="backup_import_no_space">At least 30 GB of free storage is needed to unpack this backup safely.</string>
     <string name="firmware_body">%5$s %1$s (%2$s) for %3$s, from Apple\'s servers: %4$s to download, only the parts Aurora uses.</string>
     <string name="firmware_installed">The firmware is installed.</string>
     <string name="firmware_metered">This is a metered connection (mobile data?). The download is %1$s.</string>
