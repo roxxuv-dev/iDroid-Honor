@@ -328,8 +328,8 @@ jobs:
           # Every part is in it: build-apk.sh only warns about a missing one.
           if grep '^build-apk.sh: no' build/apk.log; then exit 1; fi
           echo "version=$(sed -n 's/^build-apk.sh: version \([^ ]*\) .*/\1/p' build/apk.log)" >> "$GITHUB_OUTPUT"
-          NAME=iDroid-${GITHUB_REF_NAME//\//-}
-          [[ "$GITHUB_REF" == refs/tags/* ]] || NAME=iDroid-$(git rev-parse --short HEAD)
+          NAME=Aurora-Honor-${GITHUB_REF_NAME//\//-}
+          [[ "$GITHUB_REF" == refs/tags/* ]] || NAME=Aurora-Honor-$(git rev-parse --short HEAD)
           mkdir -p out && cp build/apk/idroid.apk "out/$NAME.apk"
           (cd out && sha256sum "$NAME.apk" | tee "$NAME.apk.sha256")
           echo "NAME=$NAME" >> "$GITHUB_ENV"
@@ -339,7 +339,7 @@ jobs:
           CP="build/apk/classes:$ANDROID_HOME/platforms/android-37.0/android.jar"
           mkdir -p build/gpu-tests
           javac --release 8 -Xlint:-options -cp "$CP" -d build/gpu-tests tests/android/GpuDriverTest.java
-          java -cp "build/gpu-tests:$CP" dev.idroid.panel.GpuDriverTest
+          java -cp "build/gpu-tests:$CP" dev.roxxuv.aurora.GpuDriverTest
 
       - uses: actions/upload-artifact@v7
         with:

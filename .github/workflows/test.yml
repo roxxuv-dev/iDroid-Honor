@@ -166,39 +166,39 @@ jobs:
         run: |
           mkdir -p build/host/java-classes
           javac --release 8 -Xlint:all -Xlint:-options -d build/host/java-classes \
-            app/src/dev/idroid/panel/PhoneDisplay.java tests/android/PhoneDisplayTest.java \
-            app/src/dev/idroid/panel/PosterCache.java tests/android/PosterCacheTest.java \
-            app/src/dev/idroid/panel/MacDesktop.java tests/android/MacDesktopTest.java \
-            app/src/dev/idroid/panel/ScrollPacing.java tests/android/ScrollPacingTest.java \
-            app/src/dev/idroid/panel/MacKeyMap.java tests/android/MacKeyMapTest.java \
-            app/src/dev/idroid/panel/ExternalTrackpad.java tests/android/ExternalTrackpadTest.java \
-            app/src/dev/idroid/panel/AvcProtocol.java tests/android/AvcProtocolTest.java \
-            app/src/dev/idroid/panel/TorchLinkState.java tests/host/TorchLinkTest.java \
-            app/src/dev/idroid/panel/FirmwareChunkLog.java tests/host/FirmwareChunkLogTest.java \
-            app/src/dev/idroid/panel/IpaPayload.java app/src/dev/idroid/panel/IpaSpace.java \
+            app/src/dev/roxxuv/aurora/PhoneDisplay.java tests/android/PhoneDisplayTest.java \
+            app/src/dev/roxxuv/aurora/PosterCache.java tests/android/PosterCacheTest.java \
+            app/src/dev/roxxuv/aurora/MacDesktop.java tests/android/MacDesktopTest.java \
+            app/src/dev/roxxuv/aurora/ScrollPacing.java tests/android/ScrollPacingTest.java \
+            app/src/dev/roxxuv/aurora/MacKeyMap.java tests/android/MacKeyMapTest.java \
+            app/src/dev/roxxuv/aurora/ExternalTrackpad.java tests/android/ExternalTrackpadTest.java \
+            app/src/dev/roxxuv/aurora/AvcProtocol.java tests/android/AvcProtocolTest.java \
+            app/src/dev/roxxuv/aurora/TorchLinkState.java tests/host/TorchLinkTest.java \
+            app/src/dev/roxxuv/aurora/FirmwareChunkLog.java tests/host/FirmwareChunkLogTest.java \
+            app/src/dev/roxxuv/aurora/IpaPayload.java app/src/dev/roxxuv/aurora/IpaSpace.java \
             tests/host/IpaSpaceTest.java tests/host/IpaPayloadTest.java \
-            app/src/dev/idroid/panel/InstallJobs.java tests/host/InstallJobsTest.java \
-            app/src/dev/idroid/panel/MotionAxes.java tests/host/MotionAxesTest.java \
-            app/src/dev/idroid/panel/BundleAssets.java tests/host/BundleAssetsTest.java \
-            app/src/dev/idroid/panel/FirmwareRange.java tests/host/FirmwareRangeTest.java \
-            app/src/dev/idroid/panel/PanelOutbox.java tests/host/PanelOutboxTest.java \
-            app/src/dev/idroid/panel/OrientationLockSyncState.java tests/host/OrientationLockSyncTest.java \
-            app/src/dev/idroid/panel/IosFileTree.java tests/host/IosFileTreeTest.java \
-            app/src/dev/idroid/panel/FirmwareStaging.java tests/host/FirmwareStagingTest.java \
-            app/src/dev/idroid/panel/AppCrashes.java tests/android/AppCrashesTest.java \
-            app/src/dev/idroid/panel/BootStats.java tests/android/BootStatsTest.java \
-            app/src/dev/idroid/panel/CameraYuv.java tests/android/CameraYuvTest.java \
-            app/src/dev/idroid/panel/ExitSummary.java tests/android/ExitSummaryTest.java \
-            app/src/dev/idroid/panel/HapticDetector.java tests/android/HapticDetectorTest.java \
-            app/src/dev/idroid/panel/NetworkReport.java tests/android/NetworkReportTest.java \
-            app/src/dev/idroid/panel/NetworkSummary.java tests/host/NetworkSummaryTest.java
+            app/src/dev/roxxuv/aurora/InstallJobs.java tests/host/InstallJobsTest.java \
+            app/src/dev/roxxuv/aurora/MotionAxes.java tests/host/MotionAxesTest.java \
+            app/src/dev/roxxuv/aurora/BundleAssets.java tests/host/BundleAssetsTest.java \
+            app/src/dev/roxxuv/aurora/FirmwareRange.java tests/host/FirmwareRangeTest.java \
+            app/src/dev/roxxuv/aurora/PanelOutbox.java tests/host/PanelOutboxTest.java \
+            app/src/dev/roxxuv/aurora/OrientationLockSyncState.java tests/host/OrientationLockSyncTest.java \
+            app/src/dev/roxxuv/aurora/IosFileTree.java tests/host/IosFileTreeTest.java \
+            app/src/dev/roxxuv/aurora/FirmwareStaging.java tests/host/FirmwareStagingTest.java \
+            app/src/dev/roxxuv/aurora/AppCrashes.java tests/android/AppCrashesTest.java \
+            app/src/dev/roxxuv/aurora/BootStats.java tests/android/BootStatsTest.java \
+            app/src/dev/roxxuv/aurora/CameraYuv.java tests/android/CameraYuvTest.java \
+            app/src/dev/roxxuv/aurora/ExitSummary.java tests/android/ExitSummaryTest.java \
+            app/src/dev/roxxuv/aurora/HapticDetector.java tests/android/HapticDetectorTest.java \
+            app/src/dev/roxxuv/aurora/NetworkReport.java tests/android/NetworkReportTest.java \
+            app/src/dev/roxxuv/aurora/NetworkSummary.java tests/host/NetworkSummaryTest.java
           for cls in PhoneDisplayTest PosterCacheTest MacDesktopTest ScrollPacingTest MacKeyMapTest \
                      ExternalTrackpadTest AvcProtocolTest TorchLinkTest FirmwareChunkLogTest IpaSpaceTest IpaPayloadTest \
                      InstallJobsTest MotionAxesTest BundleAssetsTest FirmwareRangeTest PanelOutboxTest \
                      OrientationLockSyncTest IosFileTreeTest FirmwareStagingTest AppCrashesTest \
                      BootStatsTest CameraYuvTest ExitSummaryTest HapticDetectorTest NetworkReportTest \
                      NetworkSummaryTest; do
-            java -cp build/host/java-classes "dev.idroid.panel.$cls"
+            java -cp build/host/java-classes "dev.roxxuv.aurora.$cls"
           done
 
   build-ikernel:
