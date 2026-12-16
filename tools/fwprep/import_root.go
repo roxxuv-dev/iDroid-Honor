@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -100,6 +101,15 @@ func importRoot(args []string) error {
 			if !h.ModTime.IsZero() {
 				if err := os.Chtimes(dst, h.ModTime, h.ModTime); err != nil {
 					return fmt.Errorf("set time on %s: %w", rel, err)
+				}
+			}
+		case tar.TypeFifo:
+			if err := syscall.Mkfifo(dst, uint32(os.FileMode(h.Mode)&07777)); err != nil {
+				return fmt.Errorf("restore FIFO %s: %w", rel, err)
+			}
+			if !h.ModTime.IsZero() {
+				if err := os.Chtimes(dst, h.ModTime, h.ModTime); err != nil {
+					return fmt.Errorf("set time on FIFO %s: %w", rel, err)
 				}
 			}
 		case tar.TypeSymlink:
