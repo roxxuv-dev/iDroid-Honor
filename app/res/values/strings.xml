@@ -86,7 +86,7 @@
 
     <string name="firmware_title">iOS firmware</string>
     <string name="backup_import_open">Import existing iDroid backup</string>
-    <string name="backup_import_note">Choose idroid-backup.tar.gz from Downloads/firmware. Aurora reads it without changing the archive and restores it into Aurora's own storage. Keep at least 30 GB free.</string>
+    <string name="backup_import_note">Choose idroid-backup.tar.gz from Downloads/firmware. Aurora reads the archive without changing it and restores the files into its own storage. Keep at least 30 GB free.</string>
     <string name="backup_import_running">Importing the existing iDroid backup. Keep the phone charged.</string>
     <string name="backup_import_progress">%1$s copied of %2$s</string>
     <string name="backup_import_failed">Backup import failed: %1$s</string>
