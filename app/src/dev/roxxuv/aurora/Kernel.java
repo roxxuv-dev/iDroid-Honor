@@ -87,6 +87,7 @@ final class Kernel {
             ++generation;  // a watcher of the last boot's end belongs to that one, not this
         }
         BootStats boot = new BootStats(android.os.SystemClock.elapsedRealtime(), DisplayLink.frames());
+        BootTrace.note(home(c), "BOOT requested; safe=" + safe + "; renderer=" + Gpu.RenderMode.current(c));
         stats = boot;
         File home = home(c);
         java.util.List<String> extra = safe ? java.util.Collections.emptyList() : lines(new File(home, "ikernel.args"));
@@ -101,6 +102,7 @@ final class Kernel {
         java.util.List<String> program = safe ? java.util.Collections.emptyList() : lines(new File(home, "ikernel.run"));
         if (device == Device.PHONE && program.isEmpty() && panelEnabled(extra, panelSocket))
             boot.watchPhone(Setup.firstBoot(c));
+        BootTrace.note(home, "Preparing guest command; renderer=" + (cpuOnly ? "CPU" : "GPU") + "; display=" + (display == null ? "default" : display.spec()));
         String ikernel = c.getApplicationInfo().nativeLibraryDir + "/libikernel.so";
         java.util.List<String> cmd = new java.util.ArrayList<>();
         cmd.add(ikernel);
@@ -202,6 +204,7 @@ final class Kernel {
             if (video != null) cmd.addAll(beforeExtra, decoders);
         }
         try {
+            BootTrace.note(home, "Starting ikernel process");
             LogShare.beforeBoot(home);
             process = new ProcessBuilder(cmd)
                     .directory(home)
@@ -214,6 +217,7 @@ final class Kernel {
                 boot.gpu = requestsGpu;
                 boot.serviceGpu = gpu.contains("--gpu-only");
             }
+            BootTrace.note(home, "ikernel process started; pid=" + process.pid() + "; gpuRequested=" + requestsGpu + "; gpuHost=" + !gpu.isEmpty());
             ExitReport.watch(c, process);
             activeMacPanelSpec = macPanelSpec;
             saveMacPanelSpec(c, macPanelSpec);
@@ -221,6 +225,7 @@ final class Kernel {
             watchEnd(c.getApplicationContext(), process, ended, thisBoot);
             return State.RUNNING;
         } catch (IOException e) {
+            BootTrace.note(home, "FAILED to start ikernel: " + e);
             closeVideo();
             return launchFailed(c, boot, "cannot start ikernel", e);
         }
