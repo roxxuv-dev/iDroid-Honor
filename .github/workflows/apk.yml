@@ -8,16 +8,7 @@
 # which the app reads the version (UpdateCheck.java) where the user turned on beta builds in
 # the settings.
 #
-# Two runners build it. `ios`, on the macOS 26 runner with Xcode 26.6, builds the iOS-only guest components
-# and iOS/watch Metal bundles. `build`, on Linux, builds the Android app and GPU host, then
-# takes the iOS outputs and packs the APK.
-#
-# The Macs are few and every run waited for one, so what `ios` makes is kept (a cache) under a
-# key of all it is made from: guest/, the scripts that build it, the sources the bundles are made
-# of (the pins, reims-vgpu's patches and gpu/bundle), and this file, which names the Xcode.
-# `ios-kept` looks for it on a Linux runner, and where it is there (most changes touch none of
-# that) `ios` is skipped and `build` takes the kept parts. A new image of the Mac runner (its
-# macOS, its Xcode's build) is only met when one of those files next changes.
+# One Linux runner builds it. The iOS-side binaries are the official APK's (third_party/ios/README.md).
 #
 # Signing: the repository secret ANDROID_KEYSTORE (build/debug.keystore, base64) signs with the
 # project's key, so a build installs over the last one. Without it (pull requests from forks)
@@ -50,97 +41,9 @@ permissions:
 env:
   RVG_COMMITTED_METALLIBS: 1
   NDK_VERSION: 29.0.14206865
-  XCODE_VERSION: "26.6"
 
 jobs:
-  ios-kept:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      key: ${{ steps.key.outputs.key }}
-      hit: ${{ steps.kept.outputs.cache-hit }}
-    steps:
-      - uses: actions/checkout@v7
-      # git's own list of those files (path, mode, content), so that a renamed source is another
-      # key as a changed one is. Not scripts/gpu-sources.sh: a change to it changes no source.
-      - id: key
-        run: |
-          INPUTS=$(git ls-files -s -- guest site/idroid-logo.svg scripts/build-camera.sh \
-            scripts/build-audio.sh scripts/build-installer.sh scripts/build-dns.sh \
-            scripts/build-location.sh \
-            scripts/build-gpu.sh gpu/env.sh gpu/sources.lock gpu/patches/reims-vgpu gpu/bundle)
-          [ -n "$INPUTS" ]
-          echo "key=ios-xcode-${XCODE_VERSION}-$(printf '%s\n' "$INPUTS" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@v6
-        id: kept
-        with:
-          path: build/ios
-          key: ${{ steps.key.outputs.key }}
-          lookup-only: true
-
-  ios:
-    needs: ios-kept
-    if: needs.ios-kept.outputs.hit != 'true'
-    runs-on: macos-26
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      # Some shell scripts in this fork have lost their executable bit; normalize them on the runner.
-      - name: Make build scripts executable
-        run: chmod +x scripts/*.sh
-      - name: Xcode
-        run: |
-          DEVELOPER_DIR="/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
-          test -d "$DEVELOPER_DIR"
-          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
-          export DEVELOPER_DIR
-          xcodebuild -version
-          xcrun --find clang
-          xcrun --sdk iphoneos --show-sdk-version
-
-      # The Metal bundles are built from reims-vgpu's guest sources and gpu/bundle alone: kept by
-      # themselves as well, so that a change to guest/ does not build them again.
-      - uses: actions/cache@v6
-        id: bundle
-        with:
-          path: |
-            build/gpu/bundle/reims-graphics.bundle
-            build/gpu/bundle-watch/reims-graphics.bundle
-          key: bundle-xcode-${{ env.XCODE_VERSION }}-${{ hashFiles('gpu/sources.lock', 'gpu/patches/reims-vgpu/**', 'gpu/bundle/**', 'gpu/env.sh', 'scripts/build-gpu.sh') }}
-
-      - name: iOS camera provider, audio driver, IPA installer, DNS bridge and location daemon
-        run: |
-          scripts/build-camera.sh
-          scripts/build-audio.sh
-          scripts/build-installer.sh
-          scripts/build-dns.sh
-          scripts/build-location.sh
-      - name: Metal bundles
-        if: steps.bundle.outputs.cache-hit != 'true'
-        run: |
-          scripts/gpu-sources.sh reims-vgpu
-          JOBS=$(sysctl -n hw.ncpu) scripts/build-gpu.sh bundle
-
-      # One archive, which keeps the files' modes as they are: an artifact's files lose them.
-      - name: Pack
-        run: |
-          mkdir -p build/ios
-          tar -cf build/ios/ios.tar -C build camera guest-audio guest-installer guest-dns \
-            guest-location gpu/bundle/reims-graphics.bundle gpu/bundle-watch/reims-graphics.bundle
-          ls -l build/ios
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ios
-          path: build/ios/
-          retention-days: 1
-          if-no-files-found: error
-
   build:
-    needs: [ios-kept, ios]
-    # ios skipped is the kept parts found; without this a skipped need skips this.
-    if: >-
-      !cancelled() && needs.ios-kept.result == 'success'
-      && (needs.ios.result == 'success' || needs.ios.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     outputs:
@@ -243,29 +146,11 @@ jobs:
       - name: ikernel
         run: scripts/build.sh
 
-      # What `ios` has just made, or the kept one, which is kept here: saved and read on Linux
-      # alike, and only after `ios` passed. Kept parts that went between ios-kept's look and this
-      # (GitHub drops old caches) leave no artifact to take either, and the download fails: run
-      # it again.
-      - uses: actions/cache/restore@v6
-        id: kept
-        with:
-          path: build/ios
-          key: ${{ needs.ios-kept.outputs.key }}
-      - uses: actions/download-artifact@v8
-        if: steps.kept.outputs.cache-hit != 'true'
-        with:
-          name: ios
-          path: build/ios
-      - uses: actions/cache/save@v6
-        if: steps.kept.outputs.cache-hit != 'true'
-        with:
-          path: build/ios
-          key: ${{ needs.ios-kept.outputs.key }}
-      - name: iOS guest components and Metal bundles (from ios)
+      - name: iOS guest components and Metal bundles (from the official APK)
         run: |
-          tar -xf build/ios/ios.tar -C build
-          tar -tf build/ios/ios.tar | cut -d/ -f1-3 | sort -u
+          mkdir -p build
+          cp -R third_party/ios/camera third_party/ios/guest-* third_party/ios/gpu build/
+          test -f build/gpu/bundle/reims-graphics.bundle/reims-graphics
 
       - name: GPU library
         if: steps.gpu-dist.outputs.cache-hit != 'true'
