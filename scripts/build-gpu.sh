@@ -131,7 +131,8 @@ build_bundle() {
     sed -e 's/MacOSX/WatchOS/' "$SRC/Info.plist" > "$W/Info.plist"
     : > "$W/wire-version-$WIRE"
     codesign --force --sign - "$W"
-    echo "built $W"}
+    echo "built $W"
+}
 
 build_host() {
     local H=$GPU_OUT/host
