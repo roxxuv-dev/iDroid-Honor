@@ -64,7 +64,7 @@ CC="$NDK/toolchains/llvm/prebuilt/$(ls "$NDK/toolchains/llvm/prebuilt" | head -1
 # host, its library and the library's compile helper, programs named as libraries like
 # ikernel, without their debug information; and iOS's side, the Metal bundle, as assets
 # the app puts into the root (app/src/.../Gpu.java).
-if [ -f build/gpu/host/bin/gpu-host ] && { [ -d build/gpu/bundle/reims-graphics.bundle ] || [ -d build/gpu/bundle-mac/reims-graphics.bundle ]; }; then
+if [ -f build/gpu/host/bin/gpu-host ] && [ -d build/gpu/bundle/reims-graphics.bundle ]; then
   STRIP="$(dirname "$CC")/llvm-strip"
   "$STRIP" -o "$O/lib/arm64-v8a/libgpuhost.so" build/gpu/host/bin/gpu-host
   "$STRIP" -o "$O/lib/arm64-v8a/libreims_vgpu.so" build/gpu/host/lib/libreims_vgpu.so
@@ -80,12 +80,6 @@ if [ -f build/gpu/host/bin/gpu-host ] && { [ -d build/gpu/bundle/reims-graphics.
     mkdir -p "$O/assets/gpu-watch"
     cp -R build/gpu/bundle-watch/reims-graphics.bundle "$O/assets/gpu-watch/"
     GPU_ASSETS="$GPU_ASSETS assets/gpu-watch"
-  fi
-  # macOS Metal bundle (Contents/MacOS layout), where it is built.
-  if [ -d build/gpu/bundle-mac/reims-graphics.bundle ]; then
-    mkdir -p "$O/assets/gpu-mac"
-    cp -R build/gpu/bundle-mac/reims-graphics.bundle "$O/assets/gpu-mac/"
-    GPU_ASSETS="$GPU_ASSETS assets/gpu-mac"
   fi
   (cd "$O" && zip -q -r base.apk lib/arm64-v8a/libgpuhost.so lib/arm64-v8a/libreims_vgpu.so \
     lib/arm64-v8a/libreims_vgpu_compile.so $GPU_ASSETS)
@@ -152,13 +146,6 @@ if [ -f build/guest-audio/iDroidAudio.driver/iDroidAudio ]; then
 else
   echo "build-apk.sh: no build/guest-audio: iOS will have no sound device"
 fi
-if [ -f build/guest-audio-mac/iDroidAudio.driver/Contents/MacOS/iDroidAudio ]; then
-  mkdir -p "$O/assets/audio-mac"
-  cp -R build/guest-audio-mac/iDroidAudio.driver "$O/assets/audio-mac/"
-  (cd "$O" && zip -q -r base.apk assets/audio-mac)
-else
-  echo "build-apk.sh: no build/guest-audio-mac: macOS will have no sound device"
-fi
 # GuestFiles installs the bundled daemons in /usr/libexec and registers their jobs.
 mkdir -p "$O/assets/daemons"
 for daemon in build/guest-installer/idroid-installd build/guest-installer/idroid-map-snapshot.dylib \
@@ -170,13 +157,6 @@ for daemon in build/guest-installer/idroid-installd build/guest-installer/idroid
   fi
 done
 (cd "$O" && zip -q -r base.apk assets/daemons)
-if [ -f build/guest-dns/idroid-dns-mac ]; then
-  mkdir -p "$O/assets/daemons-mac"
-  cp build/guest-dns/idroid-dns-mac "$O/assets/daemons-mac/idroid-dns"
-  (cd "$O" && zip -q -r base.apk assets/daemons-mac)
-else
-  echo "build-apk.sh: no build/guest-dns/idroid-dns-mac"
-fi
 if [ -d build/guest-installer/share ]; then
   mkdir -p "$O/assets/share"
   cp -R build/guest-installer/share/Payload "$O/assets/share/"

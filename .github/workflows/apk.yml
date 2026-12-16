@@ -8,11 +8,9 @@
 # which the app reads the version (UpdateCheck.java) where the user turned on beta builds in
 # the settings.
 #
-# Two runners build it. `ios`, on a Mac, builds what only Xcode's SDKs build: the programs that
-# run inside iOS and macOS (the camera provider, the speaker's driver, the IPA installer and the
-# DNS bridge) and the Metal bundles. `build`, on Linux, builds everything else as a Linux host
-# does (the GPU library with the metallibs committed in reims-vgpu's working copy, gpu/README.md),
-# takes what `ios` made, and packs the APK.
+# Two runners build it. `ios`, on the Xcode 27 runner, builds the iOS-only guest components
+# and iOS/watch Metal bundles. `build`, on Linux, builds the Android app and GPU host, then
+# takes the iOS outputs and packs the APK.
 #
 # The Macs are few and every run waited for one, so what `ios` makes is kept (a cache) under a
 # key of all it is made from: guest/, the scripts that build it, the sources the bundles are made
@@ -101,10 +99,9 @@ jobs:
           path: |
             build/gpu/bundle/reims-graphics.bundle
             build/gpu/bundle-watch/reims-graphics.bundle
-            build/gpu/bundle-mac/reims-graphics.bundle
           key: bundle-xcode-${{ env.XCODE_VERSION }}-${{ hashFiles('gpu/sources.lock', 'gpu/patches/reims-vgpu/**', 'gpu/bundle/**', 'gpu/env.sh', 'scripts/build-gpu.sh') }}
 
-      - name: Camera provider, speaker driver, IPA installer, DNS bridge and location daemon
+      - name: iOS camera provider, audio driver, IPA installer, DNS bridge and location daemon
         run: |
           scripts/build-camera.sh
           scripts/build-audio.sh
@@ -121,10 +118,8 @@ jobs:
       - name: Pack
         run: |
           mkdir -p build/ios
-          tar -cf build/ios/ios.tar -C build camera guest-audio guest-audio-mac guest-installer guest-dns \
-            guest-location \
-            gpu/bundle/reims-graphics.bundle gpu/bundle-watch/reims-graphics.bundle \
-            gpu/bundle-mac/reims-graphics.bundle
+          tar -cf build/ios/ios.tar -C build camera guest-audio guest-installer guest-dns \
+            guest-location gpu/bundle/reims-graphics.bundle gpu/bundle-watch/reims-graphics.bundle
           ls -l build/ios
       - uses: actions/upload-artifact@v7
         with:
@@ -258,7 +253,7 @@ jobs:
         with:
           path: build/ios
           key: ${{ needs.ios-kept.outputs.key }}
-      - name: Camera provider, speaker driver, IPA installer, DNS bridge and Metal bundles (from ios)
+      - name: iOS guest components and Metal bundles (from ios)
         run: |
           tar -xf build/ios/ios.tar -C build
           tar -tf build/ios/ios.tar | cut -d/ -f1-3 | sort -u
