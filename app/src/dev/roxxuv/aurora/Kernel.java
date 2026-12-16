@@ -561,9 +561,15 @@ final class Kernel {
                 }
                 ended.delete();
                 int status = p.exitValue();
+                BootTrace.note(home(c), "ikernel exited; status=" + status + "; rebootMarker="
+                        + (how == null || how.isEmpty() ? "(none)" : how) + "; bootGeneration=" + boot);
                 if ("restart".equals(how) || (how == null && status == RESTART_STATUS)) restart = true;
                 else if ("halt".equals(how) || (how == null && status == HALT_STATUS)) restart = false;
-                else return;  // killed, crashed, or stopped by the app: the boot watcher's to report
+                else {
+                    BootTrace.note(home(c), "unexpected ikernel exit; no automatic reboot marker");
+                    return;  // killed, crashed, or stopped by the app: the boot watcher's to report
+                }
+                BootTrace.note(home(c), "guest requested " + (restart ? "restart" : "shutdown"));
                 ++generation;  // this boot's end is no failure
                 Log.i(TAG, "iOS ended itself: " + (restart ? "restart" : "shut down"));
             }
