@@ -102,7 +102,6 @@ final class Kernel {
         java.util.List<String> program = safe ? java.util.Collections.emptyList() : lines(new File(home, "ikernel.run"));
         if (device == Device.PHONE && program.isEmpty() && panelEnabled(extra, panelSocket))
             boot.watchPhone(Setup.firstBoot(c));
-        BootTrace.note(home, "Preparing guest command; renderer=" + (cpuOnly ? "CPU" : "GPU") + "; display=" + (display == null ? "default" : display.spec()));
         String ikernel = c.getApplicationInfo().nativeLibraryDir + "/libikernel.so";
         java.util.List<String> cmd = new java.util.ArrayList<>();
         cmd.add(ikernel);
@@ -163,6 +162,7 @@ final class Kernel {
             cmd.add("0");
         }
         boolean cpuOnly = safe || Gpu.RenderMode.current(c) == Gpu.RenderMode.CPU;
+        BootTrace.note(home, "Preparing guest command; renderer=" + (cpuOnly ? "CPU" : "GPU") + "; display=" + (display == null ? "default" : display.spec()));
         java.util.List<String> gpu = cpuOnly ? java.util.Collections.emptyList() : Gpu.start(c, home, display, camera);
         cmd.addAll(gpu);
         boolean cpuDisplay = gpu.isEmpty() || gpu.contains("--gpu-only");
@@ -217,7 +217,7 @@ final class Kernel {
                 boot.gpu = requestsGpu;
                 boot.serviceGpu = gpu.contains("--gpu-only");
             }
-            BootTrace.note(home, "ikernel process started; pid=" + process.pid() + "; gpuRequested=" + requestsGpu + "; gpuHost=" + !gpu.isEmpty());
+            BootTrace.note(home, "ikernel process started; pid=" + android.os.Process.myPid() + "; gpuRequested=" + requestsGpu + "; gpuHost=" + !gpu.isEmpty());
             ExitReport.watch(c, process);
             activeMacPanelSpec = macPanelSpec;
             saveMacPanelSpec(c, macPanelSpec);
