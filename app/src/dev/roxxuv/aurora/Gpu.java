@@ -64,6 +64,29 @@ final class Gpu {
         Driver(String id, String label) { this.id = id; this.label = label; }
     }
 
+    enum RenderMode {
+        GPU(R.string.settings_render_gpu, R.string.settings_render_gpu_detail),
+        CPU(R.string.settings_render_cpu, R.string.settings_render_cpu_detail);
+
+        private static final String PREF = "render_mode";
+        final int label, detail;
+
+        RenderMode(int label, int detail) {
+            this.label = label;
+            this.detail = detail;
+        }
+
+        static RenderMode current(Context c) {
+            String saved = c.getSharedPreferences("panel", Context.MODE_PRIVATE).getString(PREF, GPU.name());
+            try { return valueOf(saved); }
+            catch (IllegalArgumentException e) { return GPU; }
+        }
+
+        void save(Context c) {
+            c.getSharedPreferences("panel", Context.MODE_PRIVATE).edit().putString(PREF, name()).apply();
+        }
+    }
+
     enum DriverMode {
         AUTO(R.string.settings_gpu_driver_auto),
         TURNIP(R.string.settings_gpu_driver_turnip),

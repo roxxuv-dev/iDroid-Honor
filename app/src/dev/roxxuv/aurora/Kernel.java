@@ -160,7 +160,8 @@ final class Kernel {
             cmd.add("--touch-rotate");
             cmd.add("0");
         }
-        java.util.List<String> gpu = safe ? java.util.Collections.emptyList() : Gpu.start(c, home, display, camera);
+        boolean cpuOnly = safe || Gpu.RenderMode.current(c) == Gpu.RenderMode.CPU;
+        java.util.List<String> gpu = cpuOnly ? java.util.Collections.emptyList() : Gpu.start(c, home, display, camera);
         cmd.addAll(gpu);
         boolean cpuDisplay = gpu.isEmpty() || gpu.contains("--gpu-only");
         if (cpuDisplay) {

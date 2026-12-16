@@ -409,6 +409,13 @@ public final class SettingsActivity extends Activity {
                     (button, checked) -> prefs.edit().putBoolean(MacControls.PREF_KEYBOARD_BUTTON, checked).apply());
             ui.footer(input, getString(R.string.settings_mac_touch_external));
         }
+        if (Device.current(this) == Device.PHONE) {
+            Gpu.RenderMode rendering = Gpu.RenderMode.current(this);
+            LinearLayout graphics = group(getString(R.string.settings_graphics));
+            ui.row(graphics, getString(R.string.settings_rendering), getString(rendering.label),
+                    R.string.settings_rendering_help, v -> chooseRenderMode(rendering));
+            ui.footer(graphics, getString(R.string.display_next_boot));
+        }
         Gpu.RefreshMode refresh = Gpu.RefreshMode.current(this);
         LinearLayout rate = group(null);
         ui.row(rate, getString(R.string.settings_refresh), getString(refresh.detail),
@@ -507,6 +514,16 @@ public final class SettingsActivity extends Activity {
         String[] labels = new String[modes.length];
         for (int i = 0; i < modes.length; i++) labels[i] = getString(modes[i].label);
         ui.choose(getString(R.string.settings_turnip_mode), labels, current.ordinal(), which -> {
+            modes[which].save(this);
+            render();
+        });
+    }
+
+    private void chooseRenderMode(Gpu.RenderMode current) {
+        Gpu.RenderMode[] modes = Gpu.RenderMode.values();
+        String[] labels = new String[modes.length];
+        for (int i = 0; i < modes.length; i++) labels[i] = getString(modes[i].label);
+        ui.choose(getString(R.string.settings_rendering), labels, current.ordinal(), which -> {
             modes[which].save(this);
             render();
         });

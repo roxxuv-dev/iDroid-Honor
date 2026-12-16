@@ -353,4 +353,32 @@
     <string name="running_channel">System running</string>
     <string name="running_title">iOS is running</string>
     <string name="running_text">Kept running in the background, so its notifications and timers go on.</string>
+
+    <!-- Aurora launcher menu and its explicit session exit. -->
+    <string name="menu_title">Aurora</string>
+    <string name="menu_subtitle">iDroid Honor Edition</string>
+    <string name="menu_system_heading">System</string>
+    <string name="menu_firmware_label">Firmware</string>
+    <string name="menu_firmware_ready">Imported and ready</string>
+    <string name="menu_firmware_missing">Not installed yet. Choose Set up to begin.</string>
+    <string name="menu_actions">Launch</string>
+    <string name="menu_start">Start iOS</string>
+    <string name="menu_setup">Set up iDroid</string>
+    <string name="menu_start_detail">Start the system using your imported firmware.</string>
+    <string name="menu_settings">Customize settings</string>
+    <string name="menu_settings_detail">Graphics mode, display, device and app settings.</string>
+    <string name="menu_footer">Updating the Aurora APK keeps the imported firmware and app data stored on this device.</string>
+    <string name="menu_quit_session">Menu</string>
+    <string name="menu_quit_title">Return to the Aurora menu?</string>
+    <string name="menu_quit_detail">This powers off the running iOS session and returns to the menu. Unsaved work may be lost. Your imported firmware, apps and files remain stored.</string>
+    <string name="menu_quit_confirm">Quit to menu</string>
+
+    <!-- Choose hardware GPU startup or CPU-only software rendering. -->
+    <string name="settings_graphics">Graphics</string>
+    <string name="settings_rendering">Rendering mode</string>
+    <string name="settings_render_gpu">GPU (automatic fallback)</string>
+    <string name="settings_render_gpu_detail">Try hardware acceleration. If the GPU cannot start, Aurora falls back to CPU rendering.</string>
+    <string name="settings_render_cpu">CPU only (software rendering)</string>
+    <string name="settings_render_cpu_detail">Skip GPU startup and render in software. Takes effect on the next boot.</string>
+    <string name="settings_rendering_help">GPU mode tries hardware acceleration and falls back to CPU if unavailable. CPU mode skips GPU initialization, which can help troubleshoot a graphics-related boot issue but may be slower.</string>
 </resources>

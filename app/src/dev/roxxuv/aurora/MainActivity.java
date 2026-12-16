@@ -72,6 +72,7 @@ public final class MainActivity extends Activity {
     private final ReturnKey returnKey = new ReturnKey();
     private Thread bootWatch;  // the boot's end, if this app process started it (watchBoot)
     private int bootWatched = -1;  // the boot that watcher belongs to: a new boot gets its own
+    private boolean quittingToMenu;
     private final java.lang.ref.WeakReference<MainActivity> self = new java.lang.ref.WeakReference<>(this);
     private static java.lang.ref.WeakReference<MainActivity> visible;
 
@@ -246,6 +247,7 @@ public final class MainActivity extends Activity {
                 android.widget.FrameLayout.LayoutParams.WRAP_CONTENT);
         overlayParams.gravity = android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL;
         root.addView(performance, overlayParams);
+        if (device == Device.PHONE) addMenuButton(root);
         setContentView(root);
         if (device == Device.PHONE && hasPip(this)) panel.onLayout(this::updatePip);
         if (Build.VERSION.SDK_INT >= 30) installImmersiveInsetsListener();
@@ -260,6 +262,62 @@ public final class MainActivity extends Activity {
         }
         if (savedInstanceState == null) handleQuickActions(getIntent());
         UpdateCheck.onLaunch(this);  // a newer release on GitHub: offered in a dialog
+    }
+
+    private void addMenuButton(android.widget.FrameLayout root) {
+        float density = getResources().getDisplayMetrics().density;
+        android.widget.TextView menu = new android.widget.TextView(this);
+        menu.setText(R.string.menu_quit_session);
+        menu.setTextColor(getColor(R.color.accent));
+        menu.setTextSize(14);
+        menu.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        menu.setGravity(android.view.Gravity.CENTER);
+        menu.setPadding(Math.round(16 * density), 0, Math.round(16 * density), 0);
+        menu.setMinHeight(Math.round(40 * density));
+        android.graphics.drawable.GradientDrawable background = new android.graphics.drawable.GradientDrawable();
+        background.setColor(0xE61B2029);
+        background.setCornerRadius(24 * density);
+        background.setStroke(Math.max(1, Math.round(density)), getColor(R.color.line));
+        menu.setBackground(background);
+        menu.setElevation(6 * density);
+        menu.setOnClickListener(v -> confirmQuitToMenu());
+        android.widget.FrameLayout.LayoutParams p = new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.TOP | android.view.Gravity.END);
+        p.setMargins(0, Math.round(42 * density), Math.round(12 * density), 0);
+        root.addView(menu, p);
+    }
+
+    private void confirmQuitToMenu() {
+        if (quittingToMenu) return;
+        new android.app.AlertDialog.Builder(this, R.style.Idroid_Dialog)
+                .setTitle(R.string.menu_quit_title)
+                .setMessage(R.string.menu_quit_detail)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.menu_quit_confirm, (dialog, which) -> quitToMenu())
+                .show();
+    }
+
+    private void quitToMenu() {
+        if (quittingToMenu) return;
+        if (DownloadService.running() || Installer.busy()) {
+            android.widget.Toast.makeText(this, R.string.settings_device_busy, android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        quittingToMenu = true;
+        android.content.Context app = getApplicationContext();
+        new Thread(() -> {
+            Kernel.restart(app);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                android.content.Intent menu = new android.content.Intent(this, MainMenuActivity.class)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                                | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                startActivity(menu);
+                finish();
+            });
+        }, "quit to Aurora menu").start();
     }
 
     @Override
