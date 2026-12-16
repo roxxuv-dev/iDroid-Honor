@@ -412,7 +412,8 @@ public final class SettingsActivity extends Activity {
         if (Device.current(this) == Device.PHONE) {
             Gpu.RenderMode rendering = Gpu.RenderMode.current(this);
             LinearLayout graphics = group(getString(R.string.settings_graphics));
-            ui.row(graphics, getString(R.string.settings_rendering), getString(rendering.label),
+            ui.row(graphics, getString(R.string.settings_rendering),
+                    getString(rendering.label) + " — " + getString(rendering.detail),
                     R.string.settings_rendering_help, v -> chooseRenderMode(rendering));
             ui.footer(graphics, getString(R.string.display_next_boot));
         }
