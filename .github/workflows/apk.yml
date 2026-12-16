@@ -85,6 +85,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+      # Some shell scripts in this fork have lost their executable bit; normalize them on the runner.
+      - name: Make build scripts executable
+        run: chmod +x scripts/*.sh
       - name: Xcode
         run: |
           DEVELOPER_DIR="/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
@@ -146,7 +149,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0   # all of the history and its tags: the app's version (scripts/build-apk.sh)
+          fetch-depth: 0
+      - name: Make build scripts executable
+        run: chmod +x scripts/*.sh   # all of the history and its tags: the app's version (scripts/build-apk.sh)
 
       - name: Toolchains
         run: |
