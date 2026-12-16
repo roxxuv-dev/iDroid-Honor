@@ -8,7 +8,6 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.view.Gravity;
-import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.Button;
@@ -22,21 +21,43 @@ import android.os.Looper;
 import java.io.File;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Always-available live boot log viewer for diagnosing a guest that never reaches Home. */
 final class BootLogOverlay {
     private final Activity activity;
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final ExecutorService reader = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "aurora-log-reader");
+        t.setDaemon(true);
+        return t;
+    });
+    private final AtomicBoolean reading = new AtomicBoolean();
     private final Button open;
     private Dialog dialog;
     private TextView output;
     private ScrollView scroll;
+    private String lastSnapshot = "";
+
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
-            if (dialog == null || !dialog.isShowing()) return;
-            output.setText(snapshot());
-            scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
-            handler.postDelayed(this, 900);
+            if (dialog == null || !dialog.isShowing() || !reading.compareAndSet(false, true)) return;
+            reader.execute(() -> {
+                String text = snapshot();
+                handler.post(() -> {
+                    reading.set(false);
+                    if (dialog == null || !dialog.isShowing() || output == null || scroll == null) return;
+                    if (!text.equals(lastSnapshot)) {
+                        int oldY = scroll.getScrollY();
+                        output.setText(text);
+                        lastSnapshot = text;
+                        scroll.post(() -> scroll.scrollTo(0, oldY));
+                    }
+                });
+            });
+            handler.postDelayed(this, 2500);
         }
     };
 
@@ -62,7 +83,7 @@ final class BootLogOverlay {
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(12, 12, 12, 12);
-        root.setBackgroundColor(0xE6101722); // translucent full-screen diagnostic layer
+        root.setBackgroundColor(0xE6101722);
 
         LinearLayout bar = new LinearLayout(activity);
         bar.setGravity(Gravity.CENTER_VERTICAL);
@@ -91,7 +112,7 @@ final class BootLogOverlay {
         Button refreshNow = new Button(activity);
         refreshNow.setText("REFRESH NOW");
         refreshNow.setAllCaps(false);
-        refreshNow.setOnClickListener(v -> output.setText(snapshot()));
+        refreshNow.setOnClickListener(v -> refresh.run());
         root.addView(refreshNow);
         dialog.setContentView(root);
         Window w = dialog.getWindow();
