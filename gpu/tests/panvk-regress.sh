@@ -4,8 +4,9 @@
 # Mali/PanVK graphics regression run. Invoke from the development machine:
 #   IDROID_TARGET=app GPU_DRIVER=panvk scripts/test-gpu.sh --script gpu/tests/panvk-regress.sh
 # The installed APK supplies PanVK and its Vulkan shim; build/guest supplies metaltri,
-# metalsurf and metalfetch. This runs only short, off-screen tests beside the live app firmware.
-# It does not replace the app's bundle or touch the user's backup.
+# metalsurf and metalfetch. This runs short, off-screen tests in a separate ikernel instance.
+# The wrapper may sync the test bundle into the firmware root when its existing safety checks
+# permit it; it never exports, overwrites or deletes the user's iDroid backup.
 
 host_start
 mkdir -p "$T/panvk-tests"
@@ -56,5 +57,5 @@ run_test fetch-noseed-blend metalfetch 256 256 80 2 2 0 1 1 0 0 1 0 1 1
 run_test fetch-read0-tiles metalfetch 256 256 80 1 2 0 1 1 0 0 1 0 0 0 1 4 8
 
 host_stop
-echo "=== PanVK regression summary: $((5 - failures))/5 passed, $failures failed ==="
+echo "=== PanVK regression summary: $((6 - failures))/6 passed, $failures failed ==="
 [ "$failures" -eq 0 ]
