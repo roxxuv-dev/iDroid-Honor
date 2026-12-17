@@ -1,20 +1,21 @@
-name: PanVK Metal Test Kit
+name: PanVK Ubuntu Test Kit
 
 on:
   push:
     branches: [panvk]
     paths:
       - 'scripts/build-panvk-tests.sh'
-      - 'tests/guest/metaltri.m'
-      - 'tests/guest/metaltri.metal'
-      - 'tests/guest/metalsurf.m'
-      - 'tests/guest/metalfetch.m'
-      - 'tools/panvk-tests/**'
+      - 'tools/panvk-tests/panvk-vk-probe.c'
+      - 'tools/panvk-tests/triangle.vert'
+      - 'tools/panvk-tests/triangle.frag'
+      - 'tools/panvk-tests/run-panvk-tests.ps1'
+      - 'tools/panvk-tests/run-device.sh'
+      - 'tools/panvk-tests/README.txt'
       - '.github/workflows/panvk-tests.yml'
   workflow_dispatch:
 
 concurrency:
-  group: panvk-test-kit-${{ github.ref }}
+  group: panvk-ubuntu-test-kit
   cancel-in-progress: true
 
 permissions:
@@ -41,38 +42,47 @@ jobs:
           }
 
   build:
-    runs-on: xcode-27
-    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
 
-      - name: Validate test runners
+      - name: Install shader compiler
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q glslang-tools
+
+      - name: Install Android NDK
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)
+          test -x "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          "$SDKMANAGER" "ndk;29.0.14206865" >/dev/null
+          echo "ANDROID_NDK=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+
+      - name: Validate build and device scripts
         run: |
           sh -n scripts/build-panvk-tests.sh
           sh -n tools/panvk-tests/run-device.sh
-          bash -n scripts/test-gpu.sh
 
-      - name: Build arm64e Metal tests
-        run: |
-          xcode-select -p
-          xcrun --sdk iphoneos --show-sdk-version
-          sh scripts/build-panvk-tests.sh
+      - name: Cross-compile Android arm64 probe and SPIR-V
+        run: scripts/build-panvk-tests.sh
 
       - name: Package Windows test kit
         run: |
-          mkdir -p out
-          cp build/panvk-tests/metaltri out/
-          cp build/panvk-tests/metalsurf out/
-          cp build/panvk-tests/metalfetch out/
+          mkdir -p out/shaders
+          cp build/panvk-tests/panvk-vk-probe out/
+          cp build/panvk-tests/shaders/triangle.vert.spv out/shaders/
+          cp build/panvk-tests/shaders/triangle.frag.spv out/shaders/
           cp tools/panvk-tests/run-panvk-tests.ps1 out/
           cp tools/panvk-tests/run-device.sh out/
           cp tools/panvk-tests/README.txt out/
           cd out
-          shasum -a 256 metaltri metalsurf metalfetch run-panvk-tests.ps1 run-device.sh README.txt > SHA256SUMS
+          sha256sum panvk-vk-probe shaders/*.spv run-panvk-tests.ps1 run-device.sh README.txt > SHA256SUMS
 
       - uses: actions/upload-artifact@v7
         with:
-          name: PanVK-G57-Metal-Test-Kit
+          name: PanVK-G57-Ubuntu-Test-Kit
           path: out/
           if-no-files-found: error
           retention-days: 30
