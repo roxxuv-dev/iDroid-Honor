@@ -22,7 +22,7 @@ index 774f2a1b0478cca52cc6936516cf5ab62a3d2fc2..f9de6edaa9cad0cb133f19025ebdd8ae
 -use crate::core::sync::Mutex;
 +use crate::core::sync::Mutex;
 +use super::unbuilt::Named;
-@@ -31,9 +31,60 @@
+@@ -30,9 +31,60 @@
 -/// Counts each of `notes`, rt's precision notes of what `sel` made, under its code, and writes the
 -/// line of the process's first of each code on stderr (the module's docs).
 -pub fn noted(sel: &'static str, notes: impl IntoIterator<Item = rt::PrecisionNote>) {
