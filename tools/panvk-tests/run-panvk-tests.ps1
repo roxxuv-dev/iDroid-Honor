@@ -35,8 +35,8 @@ $baseLine = $packagePaths | ForEach-Object { $_.Trim() } |
 if (-not $baseLine) { throw "Could not locate the installed base APK for $Package." }
 $baseApk = $baseLine.Substring("package:".Length)
 $appDirectory = $baseApk.Substring(0, $baseApk.LastIndexOf("/"))
-$appLibs = "$appDirectory/lib/arm64"
-$files = "/data/user/0/$Package/files"
+# Keep the trailing slash: libidroid_vulkan joins this directory directly with the driver name.
+$appLibs = "$appDirectory/lib/arm64/"
 
 $required = @(
     "libidroid_vulkan.so",
@@ -47,9 +47,10 @@ $required = @(
     "libmain_hook.so"
 )
 foreach ($name in $required) {
-    & $adb @adbPrefix shell run-as $Package sh -c "test -r '$appLibs/$name'"
+    # adb shell can read APK-installed libraries; the app's run-as UID cannot traverse /data/app.
+    & $adb @adbPrefix shell test -r "$appLibs$name"
     if ($LASTEXITCODE -ne 0) {
-        throw "The installed APK is missing $name. This test needs an Aurora build that includes PanVK."
+        throw "The installed APK is missing or cannot expose $name to the ADB shell. This test needs an Aurora build that includes PanVK."
     }
 }
 
@@ -68,11 +69,12 @@ foreach ($name in $kitFiles) {
 }
 
 $stage = "/data/local/tmp/panvk-vulkan-probe"
+$work = "$stage/work"
 $testExit = 1
 try {
     & $adb @adbPrefix shell rm -rf $stage
-    & $adb @adbPrefix shell mkdir -p "$stage/shaders"
-    if ($LASTEXITCODE -ne 0) { throw "Could not create temporary ADB staging folder." }
+    & $adb @adbPrefix shell mkdir -p "$stage/shaders" "$work"
+    if ($LASTEXITCODE -ne 0) { throw "Could not create temporary ADB staging folders." }
 
     & $adb @adbPrefix push (Join-Path $PSScriptRoot "panvk-vk-probe") "$stage/panvk-vk-probe"
     if ($LASTEXITCODE -ne 0) { throw "Could not push the PanVK test executable." }
@@ -85,8 +87,8 @@ try {
 
     Write-Host "Running a direct Vulkan render/readback test through Aurora's PanVK shim."
     Write-Host "No APK install, firmware boot, or backup modification is performed."
-    $command = "run-as $Package sh $stage/run-device.sh '$appLibs' '$files' '$stage'"
-    & $adb @adbPrefix shell $command
+    # Run as the ADB shell user: it can read /data/app native libs and write to /data/local/tmp.
+    & $adb @adbPrefix shell sh "$stage/run-device.sh" "$appLibs" "$work" "$stage"
     $testExit = $LASTEXITCODE
 }
 finally {
