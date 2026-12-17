@@ -257,6 +257,8 @@ jobs:
           echo "NAME=$NAME" >> "$GITHUB_ENV"
 
       - name: GPU driver selection
+        env:
+          AURORA_PACKAGE: dev.roxxuv.aurora.panvkpreview
         run: |
           CP="build/apk/classes:$ANDROID_HOME/platforms/android-37.0/android.jar"
           mkdir -p build/gpu-tests
