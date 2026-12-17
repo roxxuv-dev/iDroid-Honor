@@ -234,17 +234,28 @@ class DisplayOut {
     // wait here and publish without a fence only once the fence has signalled.
     if (panvk_ && fence >= 0) {
       pollfd p = {fence, POLLIN, 0};
+      const auto fence_wait_start = std::chrono::steady_clock::now();
       int waited;
       do {
         p.revents = 0;
         waited = poll(&p, 1, 200);
       } while (waited < 0 && errno == EINTR);
+      const auto fence_wait_ms =
+          std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
+                                                                fence_wait_start)
+              .count();
       if (waited <= 0 || !(p.revents & POLLIN)) {
-        if (++failures_ <= 5) say_("the display: PanVK acquire fence did not signal (%d)", waited);
+        if (++failures_ <= 5)
+          say_("the display: PanVK acquire fence did not signal after %lld ms (poll=%d, revents=%#x)",
+               static_cast<long long>(fence_wait_ms), waited, p.revents);
         AImage_deleteAsync(image, fence);
         ++dropped_;
         return;
       }
+      // A signalled fence should be nearly free. Record unusually slow waits so
+      // MediaTek/SurfaceFlinger scheduling stalls can be distinguished from GPU work.
+      if (fence_wait_ms >= 4)
+        say_("the display: PanVK acquire fence waited %lld ms", static_cast<long long>(fence_wait_ms));
       close(fence);
       fence = -1;
     }
