@@ -107,7 +107,9 @@ HEAD
 cd $T || exit 1
 host_start() {  # the host, listening; its pid in H
     rm -f test-host.log
-    LD_LIBRARY_PATH=$T/bin HOME=$T TMPDIR=$T/tmp $HOST $HOST_FLAGS $SOCKET > test-host.log 2>&1 < /dev/null &
+    mkdir -p $T/.cache/mesa
+    LD_LIBRARY_PATH=$T/bin HOME=$T XDG_CACHE_HOME=$T/.cache MESA_SHADER_CACHE_DIR=$T/.cache/mesa \\
+        MESA_SHADER_CACHE_MAX_SIZE=512M TMPDIR=$T/tmp $HOST $HOST_FLAGS $SOCKET > test-host.log 2>&1 < /dev/null &
     H=$!
     i=0; until grep -q 'listening on' test-host.log 2>/dev/null || [ $i -ge 100 ]; do sleep 0.1; i=$((i+1)); done
     grep -q 'listening on' test-host.log || { echo 'the host did not start'; cat test-host.log; exit 1; }
