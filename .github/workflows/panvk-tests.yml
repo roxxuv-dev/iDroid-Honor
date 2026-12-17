@@ -1,0 +1,55 @@
+name: PanVK Metal Test Kit
+
+on:
+  push:
+    branches: [panvk]
+    paths:
+      - 'scripts/build-panvk-tests.sh'
+      - 'tests/guest/metaltri.m'
+      - 'tests/guest/metaltri.metal'
+      - 'tests/guest/metalsurf.m'
+      - 'tests/guest/metalfetch.m'
+      - 'tools/panvk-tests/**'
+      - '.github/workflows/panvk-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Validate test runners
+        run: |
+          sh -n scripts/build-panvk-tests.sh
+          sh -n tools/panvk-tests/run-device.sh
+          bash -n scripts/test-gpu.sh
+
+      - name: Build arm64e Metal tests
+        run: |
+          xcode-select -p
+          xcrun --sdk iphoneos --show-sdk-version
+          sh scripts/build-panvk-tests.sh
+
+      - name: Package Windows test kit
+        run: |
+          mkdir -p out
+          cp build/panvk-tests/metaltri out/
+          cp build/panvk-tests/metalsurf out/
+          cp build/panvk-tests/metalfetch out/
+          cp tools/panvk-tests/run-panvk-tests.ps1 out/
+          cp tools/panvk-tests/run-device.sh out/
+          cp tools/panvk-tests/README.txt out/
+          cd out
+          shasum -a 256 metaltri metalsurf metalfetch run-panvk-tests.ps1 run-device.sh README.txt > SHA256SUMS
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: PanVK-G57-Metal-Test-Kit
+          path: out/
+          if-no-files-found: error
+          retention-days: 30
