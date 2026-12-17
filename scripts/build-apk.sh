@@ -13,6 +13,17 @@ JAR="$SDK/platforms/android-37.0/android.jar"
 [ -f "$JAR" ] || JAR="$SDK/platforms/android-37/android.jar"
 [ -f "$JAR" ] || { echo "Install Android SDK Platform 37" >&2; exit 1; }
 O=build/apk
+# A side-by-side test package may override the install ID and display socket while keeping
+# the Java namespace fixed: all class names and generated R.java remain dev.roxxuv.aurora.
+APP_PACKAGE="${AURORA_PACKAGE:-dev.roxxuv.aurora}"
+JAVA_PACKAGE="dev.roxxuv.aurora"
+DISPLAY_LINK_NAME="${AURORA_DISPLAY_LINK_NAME:-idroid-display}"
+case "$APP_PACKAGE" in
+  *[!A-Za-z0-9_.]*|.*|*.) echo "build-apk.sh: invalid Android package: $APP_PACKAGE" >&2; exit 1 ;;
+esac
+case "$DISPLAY_LINK_NAME" in
+  ""|*/*) echo "build-apk.sh: invalid display socket name" >&2; exit 1 ;;
+esac
 # The version, from git: the name is the last tag's ("v0.3" makes 0.3), with what came after
 # it as git describe says it ("0.3-2-gabc1234", "-dirty" with uncommitted changes); the code
 # is the number of commits, which only grows. Without git (a source archive) VERSION_NAME and
@@ -40,10 +51,15 @@ APKSIGNER="$(tool "$BT/apksigner")"
 # The zip of the APK's entries; without it nothing can be added to base.apk.
 command -v zip >/dev/null || { echo "build-apk.sh: no zip: it packs the APK (install zip, or zip.exe on Windows)"; exit 1; }
 rm -rf "$O" && mkdir -p "$O/classes" "$O/dex" "$O/gen"
-"$BT/aapt2" compile --dir app/res -o "$O/res.zip"
-"$BT/aapt2" link --debug-mode -o "$O/base.apk" -I "$JAR" --manifest app/AndroidManifest.xml --java "$O/gen" \
+cp -R app/src "$O/src"
+cp -R app/res "$O/res-src"
+cp app/AndroidManifest.xml "$O/AndroidManifest.xml"
+python3 scripts/apk-variant.py "$O/src" "$O/res-src" "$O/AndroidManifest.xml" "$APP_PACKAGE"
+"$BT/aapt2" compile --dir "$O/res-src" -o "$O/res.zip"
+"$BT/aapt2" link --debug-mode -o "$O/base.apk" -I "$JAR" --manifest "$O/AndroidManifest.xml" \
+  --custom-package "$JAVA_PACKAGE" --java "$O/gen" \
   --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" "$O/res.zip"
-javac --release 8 -Xlint:-options -cp "$JAR" -d "$O/classes" $(find app/src "$O/gen" -name '*.java')
+javac --release 8 -Xlint:-options -cp "$JAR" -d "$O/classes" $(find "$O/src" "$O/gen" -name '*.java')
 # d8 reads a file of its own arguments, which keeps the command line short: where the SDK's
 # wrapper is a batch file, the shell hands it to cmd.exe, which limits what a command line
 # may carry, and the app's classes are more than that.
@@ -56,9 +72,12 @@ cp build/android/ikernel "$O/lib/arm64-v8a/libikernel.so"
 # runs as the app's (tools/display-relay.c), a program named as a library so that it is unpacked.
 NDK="${ANDROID_NDK:-$SDK/ndk/29.0.14206865}"
 CC="$NDK/toolchains/llvm/prebuilt/$(ls "$NDK/toolchains/llvm/prebuilt" | head -1)/bin/aarch64-linux-android29-clang"
-"$CC" -O2 -Wall -Wextra -shared -fPIC -o "$O/lib/arm64-v8a/libidroidpanel.so" app/jni/display.c \
+DISPLAY_DEFINE="-DIDROID_DISPLAY_LINK_NAME=\\\"$DISPLAY_LINK_NAME\\\""
+"$CC" -O2 -Wall -Wextra -shared -fPIC "$DISPLAY_DEFINE" \
+  -o "$O/lib/arm64-v8a/libidroidpanel.so" app/jni/display.c \
   -landroid -lnativewindow -llog -ldl
-"$CC" -O2 -Wall -Wextra -fPIE -pie -o "$O/lib/arm64-v8a/libidroidrelay.so" tools/display-relay.c
+"$CC" -O2 -Wall -Wextra -fPIE -pie "$DISPLAY_DEFINE" \
+  -o "$O/lib/arm64-v8a/libidroidrelay.so" tools/display-relay.c
 (cd "$O" && zip -q base.apk lib/arm64-v8a/libikernel.so lib/arm64-v8a/libidroidpanel.so lib/arm64-v8a/libidroidrelay.so)
 # Hardware rendering, where it is built (scripts/build-gpu.sh; gpu/README.md): the GPU's
 # host, its library and the library's compile helper, programs named as libraries like
