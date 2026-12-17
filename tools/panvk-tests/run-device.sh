@@ -6,6 +6,11 @@ set -eu
 APP_LIBS=$1
 FILES=$2
 STAGE=$3
+# The shim concatenates IDROID_VULKAN_DRIVER_DIR and DRIVER_NAME; normalize the slash here.
+case "$APP_LIBS" in
+    */) ;;
+    *) APP_LIBS="${APP_LIBS}/" ;;
+esac
 STAMP="$(date +%Y%m%d-%H%M%S)-$$"
 TEST=$FILES/dev/panvk-vulkan-probe-$STAMP
 
@@ -19,7 +24,7 @@ trap 'exit 143' TERM
 
 for f in libidroid_vulkan.so libvulkan_panfrost.so libhook_impl.so \
          libgsl_alloc_hook.so libfile_redirect_hook.so libmain_hook.so; do
-    [ -r "$APP_LIBS/$f" ] || { echo "Missing APK PanVK component: $APP_LIBS/$f"; exit 1; }
+    [ -r "$APP_LIBS$f" ] || { echo "Missing APK PanVK component: $APP_LIBS$f"; exit 1; }
 done
 for f in panvk-vk-probe shaders/triangle.vert.spv shaders/triangle.frag.spv; do
     [ -s "$STAGE/$f" ] || { echo "Missing staged test file: $STAGE/$f"; exit 1; }
