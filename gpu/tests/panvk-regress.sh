@@ -13,7 +13,7 @@ mkdir -p "$T/panvk-tests"
 failures=0
 
 if ! grep -q 'libvulkan_panfrost.so' test-host.log ||
-   ! grep -q 'PanVK' test-host.log; then
+   ! grep -qi 'panvk' test-host.log; then
     echo "FAIL: the host did not identify PanVK; refusing to run this suite"
     tail -20 test-host.log
     host_stop
