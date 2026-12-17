@@ -54,22 +54,25 @@ public class GpuDriverTest {
                 || !Gpu.Probe.REFUSED.cpuRendering() || Gpu.Probe.YES.cpuRendering()
                 || Gpu.Probe.EXPERIMENTAL.cpuRendering()
                 || Gpu.Probe.APPS.cpuRendering()) throw new AssertionError("CPU performance notice");
+        String appPackage = System.getenv("AURORA_PACKAGE");
+        if (appPackage == null || appPackage.isEmpty()) appPackage = "dev.roxxuv.aurora";
+        String gpuSocket = "@" + appPackage + ".gpu";
         File home = Files.createTempDirectory("gpu-driver").toFile();
         File driver = new File(home, "gpu-driver"), log = new File(home, "gpu-host.log");
         File isp = new File(home, "root/System/Library/MediaCapture/ISP.mediacapture");
         try {
             List<String> expected = new java.util.ArrayList<>(Arrays.asList(
-                    "--gpu", "@dev.roxxuv.aurora.gpu", "--gpu-only", "MercuryPosterExtension",
+                    "--gpu", gpuSocket, "--gpu-only", "MercuryPosterExtension",
                     "--gpu-only", "CollectionsPoster"));
             if (!Gpu.serviceOptions(home, true, true).equals(expected)) throw new AssertionError("no ISP");
-            List<String> noCapture = Arrays.asList("--gpu", "@dev.roxxuv.aurora.gpu",
+            List<String> noCapture = Arrays.asList("--gpu", gpuSocket,
                     "--gpu-not", "cameracaptured");
             if (!Gpu.serviceOptions(home, false, true).equals(noCapture)) throw new AssertionError("no ISP, full");
             Files.createDirectories(isp.getParentFile().toPath());
             Files.createFile(isp.toPath());
             if (!Gpu.serviceOptions(home, true, false).equals(expected)) throw new AssertionError("off, restricted");
             if (!Gpu.serviceOptions(home, false, false).equals(noCapture)) throw new AssertionError("off, full");
-            if (!Gpu.serviceOptions(home, false, true).equals(Arrays.asList("--gpu", "@dev.roxxuv.aurora.gpu")))
+            if (!Gpu.serviceOptions(home, false, true).equals(Arrays.asList("--gpu", gpuSocket)))
                 throw new AssertionError("on again, full");
             expected.addAll(Arrays.asList("--gpu-only", "cameracaptured"));
             if (!Gpu.serviceOptions(home, true, true).equals(expected)) throw new AssertionError("ISP preview");
