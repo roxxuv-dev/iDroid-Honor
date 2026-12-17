@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: iDroid contributors <idroid@localhost>
-Date: Thu, 17 Dec 2026 23:55:00 +0200
+Date: Thu, 17 Dec 2026 23:58:00 +0200
 Subject: [PATCH] Name guest functions on pipeline precision notes
 
 The existing degradation counters record how often a precision note is carried by a
@@ -12,21 +12,16 @@ to the actual guest shader pipelines. Count every make as before.
 Upstream-Status: Pending
 Signed-off-by: iDroid contributors <idroid@localhost>
 ---
- crates/reims-vgpu-vulkan/src/rt_platform/precision.rs       | pipeline notes with guest function identity
- crates/reims-vgpu-vulkan/src/rt_platform/pipeline.rs        | attach compute function identity
- crates/reims-vgpu-vulkan/src/rt_platform/render_pipeline.rs | attach render function identities
----
+ 3 files changed, 57 insertions(+), 3 deletions(-)
+
 diff --git a/crates/reims-vgpu-vulkan/src/rt_platform/precision.rs b/crates/reims-vgpu-vulkan/src/rt_platform/precision.rs
+index 774f2a1b0478cca52cc6936516cf5ab62a3d2fc2..f9de6edaa9cad0cb133f19025ebdd8ae70cc20fe 100644
 --- a/crates/reims-vgpu-vulkan/src/rt_platform/precision.rs
 +++ b/crates/reims-vgpu-vulkan/src/rt_platform/precision.rs
 @@ -28,1 +28,2 @@
 -use crate::core::sync::Mutex;
 +use crate::core::sync::Mutex;
 +use super::unbuilt::Named;
-
-diff --git a/crates/reims-vgpu-vulkan/src/rt_platform/precision.rs b/crates/reims-vgpu-vulkan/src/rt_platform/precision.rs
---- a/crates/reims-vgpu-vulkan/src/rt_platform/precision.rs
-+++ b/crates/reims-vgpu-vulkan/src/rt_platform/precision.rs
 @@ -31,9 +31,60 @@
 -/// Counts each of `notes`, rt's precision notes of what `sel` made, under its code, and writes the
 -/// line of the process's first of each code on stderr (the module's docs).
@@ -99,6 +94,7 @@ diff --git a/crates/reims-vgpu-vulkan/src/rt_platform/precision.rs b/crates/reim
 +/// The codes whose first line the process wrote ([`first_lines`]).
 
 diff --git a/crates/reims-vgpu-vulkan/src/rt_platform/pipeline.rs b/crates/reims-vgpu-vulkan/src/rt_platform/pipeline.rs
+index 09765a2dd6ad301d940b881edf461b5677e8b54c..cb4d45d6c98d435db7417776bcd3c710392ffc4d 100644
 --- a/crates/reims-vgpu-vulkan/src/rt_platform/pipeline.rs
 +++ b/crates/reims-vgpu-vulkan/src/rt_platform/pipeline.rs
 @@ -93,4 +93,4 @@
@@ -110,10 +106,6 @@ diff --git a/crates/reims-vgpu-vulkan/src/rt_platform/pipeline.rs b/crates/reims
 +    Named, RtRefusal, naming_functions, refused_error_as, rt_refused_create, rt_refused_error,
 +    rt_refused_imageblock, stage_function, translation,
 +};
-
-diff --git a/crates/reims-vgpu-vulkan/src/rt_platform/pipeline.rs b/crates/reims-vgpu-vulkan/src/rt_platform/pipeline.rs
---- a/crates/reims-vgpu-vulkan/src/rt_platform/pipeline.rs
-+++ b/crates/reims-vgpu-vulkan/src/rt_platform/pipeline.rs
 @@ -418,7 +418,11 @@
 -    let kernel = stage_function(&descriptor.kernel);
 -    let named = match (&made, &kernel) {
@@ -135,6 +127,7 @@ diff --git a/crates/reims-vgpu-vulkan/src/rt_platform/pipeline.rs b/crates/reims
 +    super::precision::noted_pipeline(sel, &pipeline_functions, rt.precision_notes());
 
 diff --git a/crates/reims-vgpu-vulkan/src/rt_platform/render_pipeline.rs b/crates/reims-vgpu-vulkan/src/rt_platform/render_pipeline.rs
+index df0cd48f8f85b1850c40ee9c0bd6e5496b201435..7398a65306a3a6646586a6cf0711ce0aa15a00c5 100644
 --- a/crates/reims-vgpu-vulkan/src/rt_platform/render_pipeline.rs
 +++ b/crates/reims-vgpu-vulkan/src/rt_platform/render_pipeline.rs
 @@ -516,1 +516,1 @@
