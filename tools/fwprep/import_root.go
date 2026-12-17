@@ -48,6 +48,7 @@ func importRoot(args []string) error {
 	defer gz.Close()
 	tr := tar.NewReader(gz)
 	rootSeen := false
+	attrSeen := false
 	dirs := make([]restoredDir, 0, 1024)
 	for {
 		h, nextErr := tr.Next()
@@ -65,8 +66,14 @@ func importRoot(args []string) error {
 			if h.Typeflag != tar.TypeDir {
 				return fmt.Errorf("archive root entry is not a directory")
 			}
+			if err := restoreXattrs(*root, h); err != nil {
+				return err
+			}
 			rootSeen = true
 			continue
+		}
+		for key := range h.PAXRecords {
+			attrSeen = attrSeen || strings.HasPrefix(key, "SCHILY.xattr.user.")
 		}
 		if !rootSeen {
 			return fmt.Errorf("backup does not begin with its root/ directory")
@@ -80,7 +87,10 @@ func importRoot(args []string) error {
 			if err := makeBackupDir(dst); err != nil {
 				return err
 			}
-			dirs = append(dirs, restoredDir{dst, os.FileMode(h.Mode) & 07777, h.ModTime})
+			if err := restoreXattrs(dst, h); err != nil {
+				return err
+			}
+			dirs = append(dirs, restoredDir{dst, tarMode(h), h.ModTime})
 		case tar.TypeReg, tar.TypeRegA:
 			f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 			if err != nil {
@@ -95,7 +105,10 @@ func importRoot(args []string) error {
 			if closeErr != nil {
 				return fmt.Errorf("close %s: %w", rel, closeErr)
 			}
-			if err := os.Chmod(dst, os.FileMode(h.Mode)&07777); err != nil {
+			if err := restoreXattrs(dst, h); err != nil {
+				return err
+			}
+			if err := os.Chmod(dst, tarMode(h)); err != nil {
 				return fmt.Errorf("set permissions on %s: %w", rel, err)
 			}
 			if !h.ModTime.IsZero() {
@@ -140,6 +153,9 @@ func importRoot(args []string) error {
 	if !rootSeen {
 		return fmt.Errorf("backup has no root/ directory")
 	}
+	if !attrSeen {
+		return fmt.Errorf("backup has no file attributes (made with plain tar); make it again with xbackup")
+	}
 	for i := len(dirs) - 1; i >= 0; i-- {
 		d := dirs[i]
 		if err := os.Chmod(d.path, d.mode); err != nil {
@@ -159,9 +175,28 @@ func importRoot(args []string) error {
 	return nil
 }
 
+// tarMode keeps set-user-ID, set-group-ID and sticky, which os.FileMode(h.Mode) loses.
+func tarMode(h *tar.Header) os.FileMode {
+	return h.FileInfo().Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky)
+}
+
+// restoreXattrs puts back the user.* attributes, where ikernel keeps iOS owners, modes and flags.
+func restoreXattrs(dst string, h *tar.Header) error {
+	for key, value := range h.PAXRecords {
+		name, ok := strings.CutPrefix(key, "SCHILY.xattr.")
+		if !ok || !strings.HasPrefix(name, "user.") {
+			continue
+		}
+		if err := syscall.Setxattr(dst, name, []byte(value), 0); err != nil {
+			return fmt.Errorf("restore attribute %s of %s: %w", name, h.Name, err)
+		}
+	}
+	return nil
+}
+
 type restoredDir struct {
-	path string
-	mode os.FileMode
+	path    string
+	mode    os.FileMode
 	modTime time.Time
 }
 
