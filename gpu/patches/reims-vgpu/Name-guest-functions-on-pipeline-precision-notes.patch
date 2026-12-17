@@ -1,0 +1,121 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: iDroid contributors <idroid@localhost>
+Date: Fri, 18 Dec 2026 00:10:00 +0200
+Subject: [PATCH] Name guest functions on pipeline precision notes
+
+The existing degradation counters show which precision transformations occur but not
+which guest Metal functions use them. Record a bounded set of note/function pairs and
+emit one line for each distinct pair, retaining the existing per-make counters.
+
+Upstream-Status: Pending
+Signed-off-by: iDroid contributors <idroid@localhost>
+---
+ crates/reims-vgpu-vulkan/src/rt_platform/precision.rs | 57 ++++++++++++++++++++
+ crates/reims-vgpu-vulkan/src/rt_platform/pipeline.rs | 28 ++++++++++++++++++++
+ crates/reims-vgpu-vulkan/src/rt_platform/render_pipeline.rs | 9 ++++++++++++++++++++
+ 3 files changed
+diff --git a/crates/reims-vgpu-vulkan/src/rt_platform/precision.rs b/crates/reims-vgpu-vulkan/src/rt_platform/precision.rs
+--- a/crates/reims-vgpu-vulkan/src/rt_platform/precision.rs
++++ b/crates/reims-vgpu-vulkan/src/rt_platform/precision.rs
+@@ -27,6 +27,8 @@
+ 
+ use crate::core::sync::Mutex;
+ 
++use super::unbuilt::Named;
++
+ /// Counts each of `notes`, rt's precision notes of what `sel` made, under its code, and writes the
+ /// line of the process's first of each code on stderr (the module's docs).
+ pub fn noted(sel: &'static str, notes: impl IntoIterator<Item = rt::PrecisionNote>) {
+@@ -35,6 +37,47 @@
+     }
+ }
+ 
++/// Counts pipeline notes and names the guest Metal functions whose stages carry each note.
++pub fn noted_pipeline(
++    sel: &'static str,
++    functions: &Named,
++    notes: impl IntoIterator<Item = rt::PrecisionNote>,
++) {
++    let context = if functions.is_empty() {
++        "no named guest functions".to_owned()
++    } else {
++        functions
++            .iter()
++            .map(|(role, function)| format!("{role}: {function}"))
++            .collect::<Vec<_>>()
++            .join(", ")
++    };
++    for note in notes {
++        let code = note.code();
++        crate::answer::count_kind(code);
++        let key = (code.to_owned(), context.clone());
++        let first = {
++            let mut said = PIPELINE_SAID.lock();
++            if said.contains(&key) || said.len() >= MAX_PIPELINE_CONTEXTS {
++                false
++            } else {
++                said.insert(key)
++            }
++        };
++        if first {
++            super::unbuilt::say(&format!(
++                "reims-vgpu: {sel}: precision note ({code}) on guest pipeline [{context}]; \
++                 answers there can differ from Metal's on this device; each distinct note/function pair \
++                 is logged once, each make counted\n"
++            ));
++        }
++    }
++}
++
++/// At most this many distinct note/function pairs are written by one process.
++const MAX_PIPELINE_CONTEXTS: usize = 512;
++static PIPELINE_SAID: Mutex<BTreeSet<(String, String)>> = Mutex::new(BTreeSet::new());
++
+ /// The codes whose first line the process wrote ([`first_lines`]).
+ static SAID: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+ 
+diff --git a/crates/reims-vgpu-vulkan/src/rt_platform/pipeline.rs b/crates/reims-vgpu-vulkan/src/rt_platform/pipeline.rs
+--- a/crates/reims-vgpu-vulkan/src/rt_platform/pipeline.rs
++++ b/crates/reims-vgpu-vulkan/src/rt_platform/pipeline.rs
+@@ -91,7 +91,7 @@
+ use super::state::value;
+ use super::texture::OwnIndices;
+ use super::unbuilt::{
++    Named, RtRefusal, naming_functions, refused_error_as, rt_refused_create, rt_refused_error,
+-    RtRefusal, naming_functions, refused_error_as, rt_refused_create, rt_refused_error,
+     rt_refused_imageblock, stage_function, translation,
+ };
+ use super::{RtObj, RtPlatform};
+@@ -416,12 +416,16 @@
+         }
+     }
+     let kernel = stage_function(&descriptor.kernel);
++    let pipeline_functions: Named = kernel
++        .as_ref()
++        .map(|kernel| vec![("kernel", kernel.clone())])
++        .unwrap_or_default();
+     let named = match (&made, &kernel) {
++        (Err(_), Some(_)) => pipeline_functions.clone(),
+-        (Err(_), Some(kernel)) => vec![("kernel", kernel.clone())],
+         _ => Vec::new(),
+     };
+     let (rt, lease) = naming_functions(named, || taking.made(sel, made))?;
++    super::precision::noted_pipeline(sel, &pipeline_functions, rt.precision_notes());
+-    super::precision::noted(sel, rt.precision_notes());
+     let written = written_slots(rt.texture_accesses());
+     Ok(RtObj::new(RtComputePipeline {
+         rt,
+diff --git a/crates/reims-vgpu-vulkan/src/rt_platform/render_pipeline.rs b/crates/reims-vgpu-vulkan/src/rt_platform/render_pipeline.rs
+--- a/crates/reims-vgpu-vulkan/src/rt_platform/render_pipeline.rs
++++ b/crates/reims-vgpu-vulkan/src/rt_platform/render_pipeline.rs
+@@ -513,7 +513,7 @@
+         Vec::new()
+     };
+     let (rt, lease) = naming_functions(named, || taking.made(WITH_DESCRIPTOR, made))?;
++    super::precision::noted_pipeline(WITH_DESCRIPTOR, &functions, rt.precision_notes());
+-    super::precision::noted(WITH_DESCRIPTOR, rt.precision_notes());
+     let vertex_written = written_slots(rt.texture_accesses(rt::Stage::Vertex));
+     let fragment_written = written_slots(rt.texture_accesses(rt::Stage::Fragment));
+     Ok(RtObj::new(RtRenderPipeline {
+-- 
+2.47.2
