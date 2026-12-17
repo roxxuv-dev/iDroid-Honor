@@ -50,6 +50,7 @@ The runner uses the PanVK libraries from the installed Aurora APK. It does
 not install or update an APK, boot iDroid, import/export/overwrite a firmware
 backup, change Aurora's saved driver selection, or modify the firmware root.
 
-It creates one temporary directory under the app's private files/dev folder
-and removes it when the test exits. The PowerShell runner also removes its
-temporary /data/local/tmp staging folder. Keep Aurora closed while testing.
+It creates a temporary working directory under /data/local/tmp and removes
+the staging folder when the test exits. It runs as the ADB shell user so it can
+read APK-installed native libraries and write to the temporary test directory.
+Keep Aurora closed while testing.
