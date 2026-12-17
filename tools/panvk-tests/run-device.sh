@@ -23,7 +23,10 @@ cleanup() {
     host_stop
     rm -rf "$GUEST_BIN"
 }
-trap cleanup EXIT HUP INT TERM
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 [ -d "$ROOT/sbin" ] || { echo "No iDroid root at $ROOT"; exit 1; }
 [ ! -e "$GUEST_BIN" ] || { echo "Temporary guest-test path already exists: $GUEST_BIN"; exit 1; }
@@ -72,15 +75,45 @@ echo "PanVK is selected. Running off-screen Metal tests..."
 failures=0
 run_test() {
     name=$1
-    shift
+    program=$2
+    shift 2
     scratch="$TEST/scratch/$name"
     log="$TEST/logs/$name.log"
     mkdir -p "$scratch"
-    echo "=== $name ==="
+    echo "=== $name ($program) ==="
     if LD_LIBRARY_PATH="$APP_LIBS" "$APP_LIBS/libikernel.so" \
         --root "$ROOT" --scratch "$scratch" --panel-port 0 --gpu "$SOCKET" \
-        "/usr/local/bin/.panvk-tests-$STAMP/$name" "$@" > "$log" 2>&1; then
-        if grep -q '^done$' "$log"; then
+        "/usr/local/bin/.panvk-tests-$STAMP/$program" "$@" > "$log" 2>&1; then
+        if grep -q '^done
+    else
+        status=$?
+        echo "FAIL: $name (ikernel exit $status)"
+    fi
+    tail -18 "$log"
+    failures=$((failures + 1))
+    return 0
+}
+
+run_test metaltri metaltri
+run_test metalsurf metalsurf
+run_test fetch-half metalfetch 256 256 115 2 2
+run_test fetch-three-surface metalfetch 512 512 80 2 2 0 1 1
+run_test fetch-noseed-blend metalfetch 256 256 80 2 2 0 1 1 0 0 1 0 1 1
+run_test fetch-read0-tiles metalfetch 256 256 80 1 2 0 1 1 0 0 1 0 0 0 1 4 8
+
+host_stop
+echo "=== PanVK regression summary: $((6 - failures))/6 passed, $failures failed ==="
+echo "Detailed logs remain at: $TEST/logs"
+echo "--- host diagnostics ---"
+grep -E 'Vulkan through|WARNING: panvk|PanVK|gpu-host: the GPU:|pipeline|degradation counts|acquire fence' "$TEST/host.log" | tail -28 || true
+for f in "$TEST"/logs/*.log; do
+    if ! grep -q '^done$' "$f"; then
+        echo "--- $f ---"
+        cat "$f"
+    fi
+done
+[ "$failures" -eq 0 ]
+ "$log"; then
             echo "PASS: $name"
             return 0
         fi
