@@ -1,23 +1,55 @@
-PanVK Mali-G57 test kit
-=======================
+PanVK Mali-G57 Ubuntu test kit
+==============================
 
-1. Extract this entire ZIP into one folder.
-2. Close Aurora fully on the phone (force-stop it from Android Settings if needed). Keep the phone unlocked and connected with USB debugging enabled.
-3. Make sure `adb.exe` is on PATH, or put this folder beside `adb.exe` from Android platform-tools.
+This test kit is built on Ubuntu with the Android NDK and glslang-tools.
+It does not use Xcode, an Apple SDK, a Mac runner, or Apple's Metal compiler.
+
+Build output
+------------
+GitHub Actions publishes a ZIP named PanVK-G57-Ubuntu-Test-Kit. Download and
+extract the whole ZIP into one folder on Windows.
+
+Run it
+------
+1. Close Aurora fully on the phone (force-stop it in Android Settings).
+2. Keep the phone unlocked and connect USB debugging.
+3. Make sure adb.exe is on PATH, or place this folder beside adb.exe.
 4. Open PowerShell in this folder and run:
 
    .\run-panvk-tests.ps1
 
-   Use -Serial YOUR_ADB_SERIAL if more than one Android device is connected.
+For more than one connected Android device:
 
-The runner uses the PanVK, Vulkan shim, GPU host and iDroid kernel already present in the
-installed Aurora APK. It does not install or update an APK, import or overwrite an iDroid
-backup, or change the driver's persistent setting.
+   .\run-panvk-tests.ps1 -Serial YOUR_ADB_SERIAL
 
-It starts a separate off-screen iDroid test instance, writes three temporary test executables
-under the firmware root, runs six Metal tests, then removes those executables. Detailed logs
-remain under files/dev/panvk-tests-* in the app's private files directory. The PowerShell
-runner prints the host diagnostics and any failing test output.
+What it tests
+-------------
+The Android-native probe loads the Vulkan shim already installed in Aurora,
+explicitly selects libvulkan_panfrost.so, and refuses to continue unless the
+reported Vulkan driver ID is Mesa PanVK. It creates a Vulkan device, builds a
+graphics pipeline from SPIR-V shaders, renders a 64x64 image, copies it to
+host-visible memory, and checks three pixel samples against expected RGBA
+values.
 
-Do not run while Aurora is open. The app and test process must not use the same firmware root
-at the same time.
+This confirms basic PanVK device creation, graphics pipeline compilation,
+rendering, image transfer, and readback on the phone.
+
+Important limitation
+--------------------
+This is a Vulkan-driver smoke/regression test. It does NOT run the six iOS
+guest Metal tests (metaltri, metalsurf, metalfetch) and does not validate
+Metal-to-Vulkan translation or the iDroid guest display path. Those tests
+still require the iPhoneOS SDK and Apple's Metal compiler; pretending that a
+Linux shader compiler can build Apple's Metal source would give a false result.
+The Ubuntu kit is a useful independent check of the PanVK driver underneath
+that path, not a replacement for the guest Metal suite.
+
+Safety / what it changes
+------------------------
+The runner uses the PanVK libraries from the installed Aurora APK. It does
+not install or update an APK, boot iDroid, import/export/overwrite a firmware
+backup, change Aurora's saved driver selection, or modify the firmware root.
+
+It creates one temporary directory under the app's private files/dev folder
+and removes it when the test exits. The PowerShell runner also removes its
+temporary /data/local/tmp staging folder. Keep Aurora closed while testing.
