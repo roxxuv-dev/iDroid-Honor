@@ -236,7 +236,7 @@ int main(int argc, char **argv) {
         .queueCreateInfoCount = 1, .pQueueCreateInfos = &queueInfo
     };
     VK(i.createDevice(physical, &deviceInfo, NULL, &device));
-    PFN_vkGetDeviceProcAddr gdpa = i.getDeviceProcAddr(instance, "vkGetDeviceProcAddr");
+    PFN_vkGetDeviceProcAddr gdpa = i.getDeviceProcAddr;
     if (!gdpa) { fprintf(stderr, "no vkGetDeviceProcAddr\n"); goto done; }
 
     LOAD_D(destroyDevice, DestroyDevice);
