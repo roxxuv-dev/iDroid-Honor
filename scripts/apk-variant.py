@@ -57,6 +57,7 @@ def rewrite_java(source: pathlib.Path, package: str) -> None:
         text = path.read_text(encoding="utf-8")
         text = text.replace('"@' + JAVA_PACKAGE + ".", '"@' + package + ".")
         text = text.replace('"' + JAVA_PACKAGE + ".", '"' + package + ".")
+        text = text.replace('"' + JAVA_PACKAGE + '"', '"' + package + '"')
         path.write_text(text, encoding="utf-8")
 
 
