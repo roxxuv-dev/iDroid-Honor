@@ -421,11 +421,35 @@ func markMigrated(root, v string) error {
 // newfs_apfs does, once (an image that is there is kept). The files live in the host
 // directory, not in the image: the image is what a raw read of the disk sees, which is what
 // the boot-time fsck checks.
+func hasAPFSSuperblock(image string) bool {
+	f, err := os.Open(image)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var magic [4]byte
+	if _, err := f.ReadAt(magic[:], 32); err != nil {
+		return false
+	}
+	return string(magic[:]) == "NXSB"
+}
+
 func makeDisk(root, ikernel string) error {
 	disks := filepath.Join(filepath.Dir(root), "disks")
 	image := filepath.Join(disks, "disk0s1")
-	if info, err := os.Stat(image); err == nil && info.Size() > 0 {
-		return nil
+	if info, err := os.Lstat(image); err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("existing disk0s1 is not a regular file")
+		}
+		// Do not mistake a truncated image from an interrupted setup for a formatted disk.
+		if info.Size() == (128 << 30) && hasAPFSSuperblock(image) {
+			return nil
+		}
+		if err := os.Remove(image); err != nil {
+			return fmt.Errorf("remove incomplete disk0s1: %w", err)
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("inspect disk0s1: %w", err)
 	}
 	if err := os.MkdirAll(disks, 0o755); err != nil {
 		return err

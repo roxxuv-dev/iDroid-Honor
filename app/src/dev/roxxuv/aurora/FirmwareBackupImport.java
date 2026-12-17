@@ -138,6 +138,33 @@ final class FirmwareBackupImport {
             }
             if (!new File(staging, "sbin/launchd").exists())
                 throw new IOException("The archive did not contain an iOS root");
+
+            // Restore-time data is not part of the backup. Prepare it before publishing the
+            // root, so a failed setup can never appear as a ready firmware installation.
+            String ikernel = context.getApplicationInfo().nativeLibraryDir + "/libikernel.so";
+            if (!new File(ikernel).isFile())
+                throw new IOException("Aurora's iOS kernel executable is missing");
+            File dataLog = new File(home, "data-setup.log");
+            Log.i(TAG, "preparing the iOS data volume and APFS disk");
+            ProcessBuilder dataBuilder = new ProcessBuilder(executable, "data", "-root",
+                    staging.getAbsolutePath(), "-ikernel", ikernel)
+                    .directory(home)
+                    .redirectErrorStream(true)
+                    .redirectOutput(dataLog);
+            process = dataBuilder.start();
+            int dataExit = process.waitFor();
+            if (stopped) {
+                status.phase = Phase.IDLE;
+                return false;
+            }
+            if (dataExit != 0) {
+                String detail = readLogTail(dataLog);
+                throw new IOException(detail.isEmpty()
+                        ? "iOS data setup failed (exit " + dataExit + "; see data-setup.log)"
+                        : "iOS data setup failed: " + detail);
+            }
+            if (!hasValidDataDisk(new File(home, "disks/disk0s1")))
+                throw new IOException("iOS data setup finished without a valid 128 GB APFS disk (see data-setup.log)");
             if (root.exists()) throw new IOException("Aurora's root appeared during import; it was left untouched");
             if (!staging.renameTo(root)) throw new IOException("Could not publish Aurora's imported root");
             status.phase = Phase.DONE;
@@ -161,6 +188,18 @@ final class FirmwareBackupImport {
             if (archiveFile.exists() && !archiveFile.delete())
                 Log.w(TAG, "could not remove temporary backup archive");
             if (status.phase != Phase.DONE) FirmwareInstall.deleteTree(staging);
+        }
+    }
+
+    private static boolean hasValidDataDisk(File image) {
+        if (!image.isFile() || image.length() != (128L << 30)) return false;
+        try (RandomAccessFile disk = new RandomAccessFile(image, "r")) {
+            byte[] magic = new byte[4];
+            disk.seek(32);
+            disk.readFully(magic);
+            return magic[0] == 'N' && magic[1] == 'X' && magic[2] == 'S' && magic[3] == 'B';
+        } catch (IOException e) {
+            return false;
         }
     }
 

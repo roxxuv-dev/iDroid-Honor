@@ -10,6 +10,28 @@ import (
 	"github.com/blacktop/go-plist"
 )
 
+func TestHasAPFSSuperblock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "disk0s1")
+	if hasAPFSSuperblock(path) {
+		t.Fatal("missing image reported as APFS")
+	}
+	image := make([]byte, 36)
+	copy(image[32:], "NXSB")
+	if err := os.WriteFile(path, image, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !hasAPFSSuperblock(path) {
+		t.Fatal("valid APFS superblock was not detected")
+	}
+	image[32] = 'X'
+	if err := os.WriteFile(path, image, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if hasAPFSSuperblock(path) {
+		t.Fatal("invalid APFS signature was accepted")
+	}
+}
+
 func writeTestApp(t *testing.T, dir, bundleID, version string) {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
