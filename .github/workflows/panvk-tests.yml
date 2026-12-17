@@ -17,6 +17,25 @@ permissions:
   contents: read
 
 jobs:
+  validate-windows-launcher:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+      - name: Parse PowerShell launcher
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PWD 'tools/panvk-tests/run-panvk-tests.ps1'),
+            [ref]$tokens,
+            [ref]$errors
+          ) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_.Message }
+            exit 1
+          }
+
   build:
     runs-on: xcode-27
     timeout-minutes: 30
