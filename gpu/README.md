@@ -181,11 +181,17 @@ scripts/test-gpu.sh --record /usr/local/bin/metaldev   # a device object from th
 scripts/test-gpu.sh --script gpu/tests/regress.sh      # ikernel's tests with a host beside them
 scripts/test-gpu.sh --script gpu/tests/stress.sh       # several at once, one killed in flight
 scripts/test-gpu.sh --script gpu/tests/kill.sh         # killed at points of its run
+GPU_DRIVER=panvk IDROID_TARGET=app scripts/test-gpu.sh --script gpu/tests/panvk-regress.sh
 ```
 
 `test-gpu.sh` runs a program with a host of its own (its own socket and directory), this
-build's, beside whatever system runs on the device. With `IDROID_TARGET=app` in the
-environment it does so on the app's firmware and as the app's user: ikernel, the host and
+build's, beside whatever system runs on the device. `GPU_DRIVER=panvk` is supported with
+`IDROID_TARGET=app`: it copies the installed APK's PanVK driver and Vulkan hooks beside the
+test host, then starts it with the same small-floor environment as Aurora. The focused
+`gpu/tests/panvk-regress.sh` suite runs `metaltri`, `metalsurf` and several `metalfetch`
+framebuffer-fetch cases in a separate ikernel instance. Its test binaries come from
+`scripts/build-guest.sh` (macOS with Xcode); the firmware backup is not used or rewritten.
+With `IDROID_TARGET=app` in the environment it does so on the app's firmware and as the app's user: ikernel, the host and
 the library go to the app's `files/dev` and run from there, so the package is not
 involved and a change needs no new one. The Metal bundle is the root's, shared with the
 system of that root: the script puts the build's there where it differs and refuses while
