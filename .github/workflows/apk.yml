@@ -239,8 +239,11 @@ jobs:
             echo "::warning::no ANDROID_KEYSTORE secret: signed with a key made for this run"
           fi
 
-      - name: APK
+      - name: APK (side-by-side PanVK preview)
         id: apk
+        env:
+          AURORA_PACKAGE: dev.roxxuv.aurora.panvkpreview
+          AURORA_DISPLAY_LINK_NAME: idroid-display-panvk-preview
         run: |
           scripts/build-apk.sh | tee build/apk.log
           # Every part is in it: build-apk.sh only warns about a missing one.
