@@ -250,8 +250,8 @@ jobs:
           # 'no git tag/history' are version fallbacks, not missing build components.
           if grep '^build-apk.sh: no ' build/apk.log | grep -vE '^build-apk.sh: no git (tag|history):'; then exit 1; fi
           echo "version=$(sed -n 's/^build-apk.sh: version \([^ ]*\) .*/\1/p' build/apk.log)" >> "$GITHUB_OUTPUT"
-          NAME=Aurora-Honor-${GITHUB_REF_NAME//\//-}
-          [[ "$GITHUB_REF" == refs/tags/* ]] || NAME=Aurora-Honor-$(git rev-parse --short HEAD)
+          NAME=Aurora-Honor-PanVK-Preview-${GITHUB_REF_NAME//\//-}
+          [[ "$GITHUB_REF" == refs/tags/* ]] || NAME=Aurora-Honor-PanVK-Preview-$(git rev-parse --short HEAD)
           mkdir -p out && cp build/apk/idroid.apk "out/$NAME.apk"
           (cd out && sha256sum "$NAME.apk" | tee "$NAME.apk.sha256")
           echo "NAME=$NAME" >> "$GITHUB_ENV"
