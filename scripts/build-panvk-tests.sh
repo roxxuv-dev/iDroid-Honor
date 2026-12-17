@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Builds an Android-arm64 Vulkan smoke probe on Linux. No Xcode, iOS SDK, or Metal compiler.
-set -eu
+set -e
 cd "$(dirname "$0")/.."
 
 SDK=$ANDROID_HOME
