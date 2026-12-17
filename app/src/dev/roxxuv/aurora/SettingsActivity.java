@@ -415,6 +415,9 @@ public final class SettingsActivity extends Activity {
             ui.row(graphics, getString(R.string.settings_rendering),
                     getString(rendering.label) + " — " + getString(rendering.detail),
                     R.string.settings_rendering_help, v -> chooseRenderMode(rendering));
+            Gpu.DriverMode picked = Gpu.DriverMode.current(this);
+            row(graphics, getString(R.string.settings_gpu_driver), getString(picked.label),
+                    v -> chooseDriverMode(picked));
             ui.footer(graphics, getString(R.string.display_next_boot));
         }
         Gpu.RefreshMode refresh = Gpu.RefreshMode.current(this);
@@ -426,8 +429,9 @@ public final class SettingsActivity extends Activity {
             Gpu.DriverMode driver = Gpu.DriverMode.current(this);
             Gpu.TurnipMode mode = Gpu.TurnipMode.current(this);
             LinearLayout gpu = group(getString(R.string.settings_advanced_graphics));
-            row(gpu, getString(R.string.settings_gpu_driver), getString(driver.label),
-                    v -> chooseDriverMode(driver));
+            if (Device.current(this) != Device.PHONE)
+                row(gpu, getString(R.string.settings_gpu_driver), getString(driver.label),
+                        v -> chooseDriverMode(driver));
             ui.row(gpu, getString(R.string.settings_turnip_mode),
                     getString(R.string.settings_turnip_detail, getString(mode.label)),
                     R.string.settings_turnip_help, v -> chooseTurnipMode(mode));
@@ -501,10 +505,12 @@ public final class SettingsActivity extends Activity {
     }
 
     private void chooseDriverMode(Gpu.DriverMode current) {
-        Gpu.DriverMode[] modes = Gpu.DriverMode.values();
+        Gpu.DriverMode[] modes = java.util.Arrays.stream(Gpu.DriverMode.values())
+                .filter(m -> Gpu.carries(this, m)).toArray(Gpu.DriverMode[]::new);
         String[] labels = new String[modes.length];
         for (int i = 0; i < modes.length; i++) labels[i] = getString(modes[i].label);
-        ui.choose(getString(R.string.settings_gpu_driver), labels, current.ordinal(), which -> {
+        int checked = Math.max(0, java.util.Arrays.asList(modes).indexOf(current));
+        ui.choose(getString(R.string.settings_gpu_driver), labels, checked, which -> {
             modes[which].save(this);
             render();
         });

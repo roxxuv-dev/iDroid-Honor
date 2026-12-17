@@ -89,8 +89,9 @@ final class Gpu {
 
     enum DriverMode {
         AUTO(R.string.settings_gpu_driver_auto),
-        TURNIP(R.string.settings_gpu_driver_turnip),
-        SYSTEM(R.string.settings_gpu_driver_system);
+        PANVK(R.string.settings_gpu_driver_panvk),
+        SYSTEM(R.string.settings_gpu_driver_system),
+        TURNIP(R.string.settings_gpu_driver_turnip);
 
         private static final String PREF = "gpu_driver_mode";
         final int label;
@@ -194,6 +195,7 @@ final class Gpu {
                 // It listens once it has its device: a moment where there is one.
                 if (listens(p, log, from, SOCKET)) {
                     Log.i(TAG, "the GPU's host is up (" + a.name() + ", " + a.probe + ")");
+                    BootTrace.note(home, "GPU host up: " + a.name() + ", mode " + a.probe);
                     remember(c, home, a.driver);
                     if (device == Device.PHONE || device == Device.PAD) {
                         try {
@@ -213,10 +215,12 @@ final class Gpu {
                 }
                 boolean ended = end(p);
                 Log.w(TAG, "the GPU's host did not start with " + a.name());
+                BootTrace.note(home, "GPU host did not start with " + a.name());
                 // One that has not ended may still hold the socket: no other is tried.
                 if (!ended) break;
             }
             Log.w(TAG, "no GPU's host (files/gpu-host.log): drawing on the CPU");
+            BootTrace.note(home, "No GPU driver started: drawing on the CPU");
         } catch (IOException | InterruptedException e) {
             Log.w(TAG, "no GPU's host: drawing on the CPU", e);
         }
@@ -320,7 +324,20 @@ final class Gpu {
     private static List<Attempt> attempts(Context c, File home, Device device) {
         boolean shim = new File(c.getApplicationInfo().nativeLibraryDir, SHIM).isFile();
         boolean appsOnly = device != Device.MAC && new File(home, "gpu-apps-only").exists();
-        return attempts(device, drivers(c, home), shim, appsOnly);
+        List<Attempt> order = attempts(device, drivers(c, home), shim, appsOnly);
+        // A driver picked in Settings is the only one tried, so that what is on the screen
+        // (and in the logs) is that driver's: the CPU where it does not start.
+        Driver picked = pickedDriver(c);
+        if (picked != null) order.removeIf(a -> a.driver != picked);
+        return order;
+    }
+
+    /** The driver picked in Settings; null for Auto, or one this package does not carry. */
+    private static Driver pickedDriver(Context c) {
+        DriverMode mode = DriverMode.current(c);
+        if (mode == DriverMode.AUTO) return null;
+        Driver driver = Driver.valueOf(mode.name());
+        return hasDriver(c, driver) ? driver : null;
     }
 
     static List<Attempt> attempts(Device device, List<Driver> drivers, boolean shim, boolean appsOnly) {
@@ -368,15 +385,8 @@ final class Gpu {
         available.add(Driver.SYSTEM);
         if (hasDriver(c, Driver.TURNIP)) available.add(Driver.TURNIP);
         if (hasDriver(c, Driver.PANVK)) available.add(Driver.PANVK);
-        DriverMode pref = DriverMode.current(c);
-        if (pref == DriverMode.TURNIP && available.contains(Driver.TURNIP)) {
-            available.remove(Driver.TURNIP);
-            available.add(0, Driver.TURNIP);
-            return available;
-        }
-        if (pref == DriverMode.SYSTEM) {
-            return available;
-        }
+        Driver picked = pickedDriver(c);
+        if (picked != null) return new ArrayList<>(Collections.singletonList(picked));
         String currentStamp = stamp(c);
         if (available.contains(Driver.TURNIP) && preferTurnip(home, currentStamp, Device.current(c))) {
             available.remove(Driver.TURNIP);
@@ -414,6 +424,10 @@ final class Gpu {
 
     static boolean carriesTurnip(Context c) {
         return hasDriver(c, Driver.TURNIP);
+    }
+
+    static boolean carries(Context c, DriverMode mode) {
+        return mode == DriverMode.AUTO || hasDriver(c, Driver.valueOf(mode.name()));
     }
 
     private static List<String> driver(Context c, Driver drv) {

@@ -269,8 +269,9 @@
     <string name="settings_refresh_30_detail">30 Hz: the least work for a slow processor</string>
     <string name="settings_gpu_driver">GPU Driver</string>
     <string name="settings_gpu_driver_auto">Auto</string>
-    <string name="settings_gpu_driver_turnip">Turnip</string>
-    <string name="settings_gpu_driver_system">System</string>
+    <string name="settings_gpu_driver_turnip">Turnip (Adreno only)</string>
+    <string name="settings_gpu_driver_system">Phone\'s own driver</string>
+    <string name="settings_gpu_driver_panvk">PanVK (open Mali driver)</string>
     <string name="settings_turnip_mode">Turnip GPU Mode</string>
     <string name="settings_turnip_detail">%1$s</string>
     <string name="settings_turnip_safe">Safe (No UBWC)</string>
