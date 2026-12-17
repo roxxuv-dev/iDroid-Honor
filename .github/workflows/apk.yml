@@ -56,6 +56,11 @@ jobs:
       - name: Make build scripts executable
         run: chmod +x scripts/*.sh   # all of the history and its tags: the app's version (scripts/build-apk.sh)
 
+      - name: Validate GPU test scripts
+        run: |
+          bash -n scripts/test-gpu.sh
+          sh -n gpu/tests/panvk-regress.sh
+
       - name: Toolchains
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
