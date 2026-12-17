@@ -25,6 +25,8 @@
 set -eu
 . "$(dirname "$0")/../gpu/env.sh"
 gpu_target
+APP_LIBS=
+if [ "${IDROID_TARGET:-shell}" = app ]; then APP_LIBS=${IK%/*}; fi
 MODE=run
 case "${1:-}" in
     --record) MODE=record; shift ;;
@@ -57,7 +59,7 @@ case "${GPU_DRIVER:-system}" in
             echo "GPU_DRIVER=panvk requires IDROID_TARGET=app (the APK supplies PanVK and its loader)" >&2
             exit 1
         }
-        APP_LIBS=${IK%/*}
+        [ -n "$APP_LIBS" ] || { echo "GPU_DRIVER=panvk: APK library directory is unavailable" >&2; exit 1; }
         # gpu-host loads the Vulkan shim beside itself; adrenotools loads these hooks from
         # the same directory. Reuse the exact driver shipped in the installed Aurora APK.
         for f in libidroid_vulkan.so libhook_impl.so libgsl_alloc_hook.so libfile_redirect_hook.so libmain_hook.so libvulkan_panfrost.so; do
