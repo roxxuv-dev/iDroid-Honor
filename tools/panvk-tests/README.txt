@@ -2,8 +2,9 @@ PanVK Mali-G57 test kit
 =======================
 
 1. Extract this entire ZIP into one folder.
-2. Close Aurora fully on the phone. Keep the phone unlocked and connected with USB debugging enabled.
-3. Open PowerShell in this folder and run:
+2. Close Aurora fully on the phone (force-stop it from Android Settings if needed). Keep the phone unlocked and connected with USB debugging enabled.
+3. Make sure `adb.exe` is on PATH, or put this folder beside `adb.exe` from Android platform-tools.
+4. Open PowerShell in this folder and run:
 
    .\run-panvk-tests.ps1
 
