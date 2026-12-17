@@ -382,4 +382,6 @@
     <string name="settings_render_cpu">CPU only (software rendering)</string>
     <string name="settings_render_cpu_detail">Skip GPU startup and render in software. Takes effect on the next boot.</string>
     <string name="settings_rendering_help">GPU mode tries hardware acceleration and falls back to CPU if unavailable. CPU mode skips GPU initialization, which can help troubleshoot a graphics-related boot issue but may be slower.</string>
+    <string name="settings_gpu_frame_hints">Android GPU performance hints</string>
+    <string name="settings_gpu_frame_hints_detail">Report frame timing to Android so it can schedule the GPU host more responsively. Turn off to compare behavior on this device. Takes effect on the next boot.</string>
 </resources>

@@ -40,6 +40,11 @@ final class Gpu {
 
     private Gpu() { }
 
+    /** Whether Android's frame-timing performance hint session is used by gpu-host. */
+    static boolean frameHintsEnabled(Context c) {
+        return c.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean("gpu_frame_hints", true);
+    }
+
     // The host and its Vulkan library need pthread_cond_clockwait and memfd_create.
     static boolean supportsHost() {
         return Build.VERSION.SDK_INT >= 30;
@@ -175,6 +180,9 @@ final class Gpu {
                 List<String> cmd = a.command(c, host);
                 List<String> flags = Kernel.lines(new File(home, "gpu-host.args"));
                 if (flags.isEmpty()) cmd.add("-v"); else cmd.addAll(flags);
+                // Android performance hints are on by default; allow A/B testing on devices
+                // whose vendor PowerHAL responds poorly to frame timing reports.
+                if (!frameHintsEnabled(c)) cmd.add("--no-frame-hint");
                 // The pictures are the guest's panel (--mode): the app lays the panel out by
                 // them, and the identity says what the guest was told to draw. A watch's stay the
                 // iPhone's, as its case is sized from the watch's own (PanelView, WatchCase).

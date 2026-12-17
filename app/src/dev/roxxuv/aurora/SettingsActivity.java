@@ -418,6 +418,11 @@ public final class SettingsActivity extends Activity {
             Gpu.DriverMode picked = Gpu.DriverMode.current(this);
             row(graphics, getString(R.string.settings_gpu_driver), getString(picked.label),
                     v -> chooseDriverMode(picked));
+            android.content.SharedPreferences gpuPrefs = getSharedPreferences("panel", MODE_PRIVATE);
+            ui.switchRow(graphics, getString(R.string.settings_gpu_frame_hints),
+                    getString(R.string.settings_gpu_frame_hints_detail),
+                    Gpu.frameHintsEnabled(this),
+                    (button, checked) -> gpuPrefs.edit().putBoolean("gpu_frame_hints", checked).apply());
             ui.footer(graphics, getString(R.string.display_next_boot));
         }
         Gpu.RefreshMode refresh = Gpu.RefreshMode.current(this);
