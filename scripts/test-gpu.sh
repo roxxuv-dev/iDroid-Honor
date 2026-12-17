@@ -49,6 +49,30 @@ dsh "mkdir -p $T/bin $T/lib $T/tmp $ROOT/usr/local/bin"
 dstop $IK $HOST  # what an earlier run left running
 dput "$REPO/build/android/ikernel" $IK
 dput "$GPU_OUT/host/bin/gpu-host" $HOST
+HOST_FLAGS=${HOST_FLAGS:--v}
+case "${GPU_DRIVER:-system}" in
+    system) ;;
+    panvk)
+        [ "${IDROID_TARGET:-shell}" = app ] || {
+            echo "GPU_DRIVER=panvk requires IDROID_TARGET=app (the APK supplies PanVK and its loader)" >&2
+            exit 1
+        }
+        APP_LIBS=${IK%/*}
+        # gpu-host loads the Vulkan shim beside itself; adrenotools loads these hooks from
+        # the same directory. Reuse the exact driver shipped in the installed Aurora APK.
+        for f in libidroid_vulkan.so libhook_impl.so libgsl_alloc_hook.so libfile_redirect_hook.so libmain_hook.so libvulkan_panfrost.so; do
+            dsh "test -r '$APP_LIBS/$f' && cp '$APP_LIBS/$f' '$T/bin/$f'" || {
+                echo "GPU_DRIVER=panvk: cannot read $APP_LIBS/$f from the installed APK" >&2
+                exit 1
+            }
+        done
+        HOST_FLAGS="$HOST_FLAGS --env IDROID_VULKAN_DRIVER_NAME=libvulkan_panfrost.so --env PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1 --env MESA_VK_ENABLE_SUBMIT_THREAD=1 --env M2V_SMALL_FLOOR=1 --driver $T/bin"
+        ;;
+    *)
+        echo "GPU_DRIVER must be system or panvk (got: $GPU_DRIVER)" >&2
+        exit 2
+        ;;
+esac
 dput "$GPU_OUT/host/bin/reims-vgpu-compile" $T/bin/reims-vgpu-compile
 dput "$LIB" $T/lib/libreims_vgpu.so
 dput "$REPO/gpu/record/adreno840.igdv" $T/adreno840.igdv
@@ -77,13 +101,13 @@ fi
 {
     cat <<HEAD
 T=$T IK=$IK HOST=$HOST ROOT=$ROOT SOCKET=$SOCKET
-HOST_FLAGS='${HOST_FLAGS--v}'
+HOST_FLAGS='$HOST_FLAGS'
 HEAD
     cat <<'BODY'
 cd $T || exit 1
 host_start() {  # the host, listening; its pid in H
     rm -f test-host.log
-    HOME=$T TMPDIR=$T/tmp $HOST $HOST_FLAGS $SOCKET > test-host.log 2>&1 < /dev/null &
+    LD_LIBRARY_PATH=$T/bin HOME=$T TMPDIR=$T/tmp $HOST $HOST_FLAGS $SOCKET > test-host.log 2>&1 < /dev/null &
     H=$!
     i=0; until grep -q 'listening on' test-host.log 2>/dev/null || [ $i -ge 100 ]; do sleep 0.1; i=$((i+1)); done
     grep -q 'listening on' test-host.log || { echo 'the host did not start'; cat test-host.log; exit 1; }
