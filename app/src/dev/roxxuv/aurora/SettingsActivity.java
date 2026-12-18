@@ -161,17 +161,22 @@ public final class SettingsActivity extends Activity {
 
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(8), dp(12), dp(16), dp(4));
+        bar.setPadding(dp(16), dp(14), dp(18), dp(10));
         back = new TextView(this);
         back.setText("‹");
-        back.setTextSize(34);
-        back.setTextColor(GREEN);
-        back.setPadding(dp(8), 0, dp(12), dp(4));
+        back.setTextSize(30);
+        back.setGravity(Gravity.CENTER);
+        back.setTextColor(ui.accent);
+        back.setBackground(ui.sheet(dp(16)));
+        back.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
+        back.setPadding(0, 0, 0, dp(3));
         back.setContentDescription(getString(R.string.back));
         back.setOnClickListener(v -> goBack());
         bar.addView(back);
         title = new TextView(this);
-        title.setTextSize(28);
+        title.setTextSize(25);
+        title.setLetterSpacing(-0.025f);
+        title.setPadding(dp(14), 0, 0, 0);
         title.setTextColor(WHITE);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setSingleLine();
@@ -242,6 +247,10 @@ public final class SettingsActivity extends Activity {
             case TEXT: text(); break;
             case MAC_DESKTOP: macDesktop(); break;
         }
+        body.setAlpha(0f);
+        body.setTranslationY(dp(7));
+        body.animate().alpha(1f).translationY(0f).setDuration(240)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
     }
 
     // ---- the pages ----
