@@ -116,7 +116,7 @@ jobs:
         id: driver
         with:
           path: build/gpu/driver
-          key: driver-${{ env.NDK_VERSION }}-${{ hashFiles('gpu/sources.lock', 'gpu/patches/mesa/**', 'scripts/build-gpu.sh', 'scripts/source-terms.py', 'gpu/host/vulkan_shim.*', 'gpu/host/vulkan_adapt*', 'gpu/env.sh', 'third_party/panvk/**') }}
+          key: driver-bundled-panvk-58f2c55-${{ env.NDK_VERSION }}-${{ hashFiles('gpu/sources.lock', 'gpu/patches/mesa/**', 'scripts/build-gpu.sh', 'scripts/source-terms.py', 'gpu/host/vulkan_shim.*', 'gpu/host/vulkan_adapt*', 'gpu/env.sh', 'third_party/panvk/**') }}
 
       - name: GPU sources
         if: steps.gpu-dist.outputs.cache-hit != 'true'
@@ -182,36 +182,16 @@ jobs:
       - name: GPU host
         run: scripts/build-gpu.sh host
 
-      - name: Turnip and PanVK r11 (gpu-host --driver)
+      - name: Turnip and libadrenotools (gpu-host --driver)
         if: steps.driver.outputs.cache-hit != 'true'
         env:
-          PANVK: ${{ github.workspace }}/build/panvk-r11/libvulkan_panfrost.so
-          PANVK_NOTICES: ${{ github.workspace }}/build/panvk-r11/NOTICE.txt
+          PANVK: ${{ github.workspace }}/third_party/panvk/libvulkan_panfrost.so
+          PANVK_NOTICES: ${{ github.workspace }}/third_party/panvk/NOTICE.txt
         run: |
-          # PanVK r11 fixes first-generation Valhall (Mali-G57) layered rendering and
-          # a fragment-shader register-allocation bug. Pin the official release archive.
-          mkdir -p build/panvk-r11
-          curl --fail --location --silent --show-error \
-            "https://github.com/JimVulkan/mali-panvk/releases/download/v1.7.0/mali-panvk-27.0.0-devel-r11.zip" \
-            --output build/panvk-r11.zip
-          echo "fb2ddaa2456988e458fc39ece5ede507729c22f138477f481e185d38596b8dc3  build/panvk-r11.zip" | sha256sum --check
-          python3 - build/panvk-r11.zip build/panvk-r11 <<'PY'
-          import pathlib
-          import sys
-          import zipfile
-
-          archive = pathlib.Path(sys.argv[1])
-          output = pathlib.Path(sys.argv[2])
-          required = {"libvulkan_panfrost.so", "NOTICE.txt"}
-          with zipfile.ZipFile(archive) as zf:
-              names = set(zf.namelist())
-              missing = required - names
-              if missing:
-                  raise SystemExit(f"PanVK r11 archive is missing: {', '.join(sorted(missing))}")
-              for name in required:
-                  target = output / name
-                  target.write_bytes(zf.read(name))
-          PY
+          # Reverted the untested "PanVK r11" swap (its claimed Mali-G57 fix was never
+          # measured on this device, and the device's own test after it showed heavier
+          # pipeline-compile stalls): back to the bundled build, already confirmed on
+          # this phone's Mali-G57 MC2.
           scripts/gpu-sources.sh libadrenotools mesa
           sudo apt-get update -q
           sudo apt-get install -y -q bison flex glslang-tools
