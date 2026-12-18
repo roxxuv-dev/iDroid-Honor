@@ -287,7 +287,9 @@ final class PanelLink {
         // Only the reader touches the bytes. Publish before the callback so a
         // concurrent handoff can drop the cache without interrupting this read.
         frameBuffer = pixels;
+        long readStart = System.nanoTime();
         in.readFully(pixels.array(), 0, size);
+        PerfLog.addRead(System.nanoTime() - readStart);
         pixels.rewind();
         if (!listener.onFrame(width, height, pixels)) releaseFrameBuffer();
     }

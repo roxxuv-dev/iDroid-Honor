@@ -798,18 +798,22 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         final long linkFrames;
         final boolean connected, panelOn;
         final int requestedHz;
+        final PerfLog.Snapshot timings;
 
-        private PerformanceSnapshot(long linkFrames, boolean connected, boolean panelOn, int requestedHz) {
+        private PerformanceSnapshot(long linkFrames, boolean connected, boolean panelOn, int requestedHz,
+                PerfLog.Snapshot timings) {
             this.linkFrames = linkFrames;
             this.connected = connected;
             this.panelOn = panelOn;
             this.requestedHz = requestedHz;
+            this.timings = timings;
         }
     }
 
     PerformanceSnapshot performanceSnapshot() {
+        PerfLog.Snapshot timings = PerfLog.latest();
         synchronized (lock) {
-            return new PerformanceSnapshot(linkFrames, connected, panelOn, requestedHz);
+            return new PerformanceSnapshot(linkFrames, connected, panelOn, requestedHz, timings);
         }
     }
 
@@ -846,7 +850,17 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     }
 
     private void draw() {
+        long drawStart = System.nanoTime();
+        try {
+            drawInLock(drawStart);
+        } finally {
+            PerfLog.addDrawTotal(System.nanoTime() - drawStart);
+        }
+    }
+
+    private void drawInLock(long drawStart) {
         synchronized (drawLock) {  // the link's thread, the main one and a boot's all draw
+            PerfLog.addDrawWait(System.nanoTime() - drawStart);
             float alpha;
             boolean byFrame;
             boolean triggerOrientationResync = false;
@@ -886,12 +900,16 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             }
             if (needCanvas) {
                 Canvas c = null;
+                long lockStart = System.nanoTime();
                 try {
                     c = target.lockHardwareCanvas();
                 } catch (IllegalStateException | IllegalArgumentException ignored) {
                     // Surface torn down concurrently.
+                } finally {
+                    PerfLog.addDrawLock(System.nanoTime() - lockStart);
                 }
                 if (c != null) {
+                    long renderStart = System.nanoTime();
                     try {
                         synchronized (lock) {
                             c.drawColor(Color.BLACK);
@@ -945,7 +963,15 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                             surfaceCleared = !failed && frame == null && splashStart == 0;
                         }
                     } finally {
-                        try { target.unlockCanvasAndPost(c); } catch (IllegalStateException | IllegalArgumentException ignored) { }
+                        PerfLog.addDrawRender(System.nanoTime() - renderStart);
+                        long postStart = System.nanoTime();
+                        try {
+                            try {
+                                target.unlockCanvasAndPost(c);
+                            } catch (IllegalStateException | IllegalArgumentException ignored) { }
+                        } finally {
+                            PerfLog.addDrawPost(System.nanoTime() - postStart);
+                        }
                     }
                 }
             }
@@ -1270,14 +1296,18 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             return false;
         }
         boolean resized = false;
+        long copyNanos;
         synchronized (lock) {
             if (frame == null || frame.getWidth() != width || frame.getHeight() != height) {
                 frame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
                 resized = true;
             }
+            long copyStart = System.nanoTime();
             frame.copyPixelsFromBuffer(pixels);
+            copyNanos = System.nanoTime() - copyStart;
             ++linkFrames;
         }
+        PerfLog.addCopy(copyNanos);
         if (resized) {
             int lw, lh;
             synchronized (lock) {

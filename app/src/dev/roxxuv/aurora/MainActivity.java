@@ -176,6 +176,7 @@ public final class MainActivity extends Activity {
             finish();
             return;
         }
+        PerfLog.start(new java.io.File(Kernel.home(this), "perf.log"));
         displayManager = getSystemService(DisplayManager.class);
         BatteryLink.start(this);  // the phone's battery, for the iOS running here
         TorchLink.start(this);    // the phone's camera LED, for the iOS running here

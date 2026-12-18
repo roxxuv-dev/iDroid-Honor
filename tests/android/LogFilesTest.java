@@ -12,7 +12,7 @@ public class LogFilesTest {
 
     public static void main(String[] args) {
         for (String name : new String[]{
-                "ikernel.log", "aurora-boot.log", "gpu-host.log", "gpu-probe.log",
+                "ikernel.log", "aurora-boot.log", "perf.log", "gpu-host.log", "gpu-probe.log",
                 "fwprep.log", "fwprep-job.log", "fwprep-registry.log", "fwprep-locale.log",
                 "fwprep-camera.log", "backup-import.log", "data-setup.log",
                 "ikernel.args", "ikernel.run", "gpu-host.args", "gpu-driver", "display-mode"}) {

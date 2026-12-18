@@ -192,13 +192,14 @@ jobs:
             app/src/dev/roxxuv/aurora/HapticDetector.java tests/android/HapticDetectorTest.java \
             app/src/dev/roxxuv/aurora/NetworkReport.java tests/android/NetworkReportTest.java \
             app/src/dev/roxxuv/aurora/NetworkSummary.java tests/host/NetworkSummaryTest.java \
-            app/src/dev/roxxuv/aurora/LogFiles.java tests/android/LogFilesTest.java
+            app/src/dev/roxxuv/aurora/LogFiles.java tests/android/LogFilesTest.java \
+            app/src/dev/roxxuv/aurora/PerfLog.java tests/android/PerfLogTest.java
           for cls in PhoneDisplayTest PosterCacheTest MacDesktopTest ScrollPacingTest MacKeyMapTest \
                      ExternalTrackpadTest AvcProtocolTest TorchLinkTest FirmwareChunkLogTest IpaSpaceTest IpaPayloadTest \
                      InstallJobsTest MotionAxesTest BundleAssetsTest FirmwareRangeTest PanelOutboxTest \
                      OrientationLockSyncTest IosFileTreeTest FirmwareStagingTest AppCrashesTest \
                      BootStatsTest CameraYuvTest ExitSummaryTest HapticDetectorTest NetworkReportTest \
-                     NetworkSummaryTest LogFilesTest; do
+                     NetworkSummaryTest LogFilesTest PerfLogTest; do
             java -cp build/host/java-classes "dev.roxxuv.aurora.$cls"
           done
 

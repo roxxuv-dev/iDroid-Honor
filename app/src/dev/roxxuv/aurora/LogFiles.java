@@ -6,7 +6,7 @@ package dev.roxxuv.aurora;
 final class LogFiles {
     /** Logs read as their last LOG_TAIL bytes. */
     static final String[] LOGS = {
-            "ikernel.log", "aurora-boot.log", "gpu-host.log", "gpu-probe.log",
+            "ikernel.log", "aurora-boot.log", "perf.log", "gpu-host.log", "gpu-probe.log",
             "fwprep.log", "fwprep-job.log", "fwprep-registry.log", "fwprep-locale.log",
             "fwprep-camera.log", "backup-import.log", "data-setup.log",
     };

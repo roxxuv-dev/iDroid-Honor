@@ -221,11 +221,16 @@ final class PerformanceOverlay extends TextView {
     private void renderWaiting(PanelView.PerformanceSnapshot state) {
         String first = String.format(Locale.US, "Deliv -- | %s | %s",
                 formatMode(modeHz()), state.connected ? "sampling" : "offline");
-        setText(first + "\n" + secondLine(state));
+        setText(withTimings(first + "\n" + secondLine(state), state));
     }
 
     private void renderSample(Sample s, PanelView.PerformanceSnapshot state) {
-        setText(formatFirstLine(s, modeHz()) + "\n" + secondLine(state));
+        setText(withTimings(formatFirstLine(s, modeHz()) + "\n" + secondLine(state), state));
+    }
+
+    private static String withTimings(String text, PanelView.PerformanceSnapshot state) {
+        return state.timings != null && state.timings.hasActivity()
+                ? text + "\n" + state.timings.overlayLine() : text;
     }
 
     private static String secondLine(PanelView.PerformanceSnapshot state) {
