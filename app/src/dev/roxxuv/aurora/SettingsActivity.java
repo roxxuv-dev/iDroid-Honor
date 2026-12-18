@@ -375,7 +375,7 @@ public final class SettingsActivity extends Activity {
             row(screen, getString(R.string.phone_quality), qualityLabel(display),
                     v -> chooseDisplay(prefs, display, false));
             // The default is worth knowing only while these still are; a choice just made says what it takes.
-            ui.footer(screen, hint != null ? hint : getString(R.string.display_next_boot));
+            ui.footer(screen, hint != null ? hint : getString(R.string.phone_display_next_boot));
             ui.switchRow(group(null), getString(R.string.phone_pixel_perfect),
                     getString(R.string.phone_pixel_perfect_detail),
                     prefs.getBoolean(PhoneDisplay.PIXEL_PERFECT, false),
@@ -823,8 +823,8 @@ public final class SettingsActivity extends Activity {
     /** A backing scale and its pixels; at 2× iOS has no status-bar layout, so the clock is not shown. */
     private String qualityLabel(PhoneDisplay mode) {
         if (mode.quality == PhoneDisplay.AUTO) return getString(R.string.phone_quality_auto);
-        String label = mode.scale + "× · " + mode.mode();
-        return mode.scale == 2 ? label + " · " + getString(R.string.phone_quality_no_clock) : label;
+        if (mode.scale == 2) return getString(R.string.phone_quality_recommended, mode.mode());
+        return mode.scale + "× · " + mode.mode();
     }
 
     private void chooseDisplay(android.content.SharedPreferences prefs, PhoneDisplay current, boolean zoom) {
