@@ -510,6 +510,7 @@ static bool recv_exact_timeout(int fd, void* out, size_t n, int timeout_ms) {
 static pthread_mutex_t g_scan_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint8_t g_scan_bgra[4 * 4 * 4] = {};
 static uint8_t g_scan_seq = 1;
+static int g_panel_port = 0;
 
 static bool test_lock_scanout(hostlink::Picture* pic) {
   pthread_mutex_lock(&g_scan_lock);
@@ -522,6 +523,21 @@ static bool test_lock_scanout(hostlink::Picture* pic) {
   return true;
 }
 
+// A wider BGRA8 picture with a padded row stride: 19 pixels crosses the 16-pixel block
+// boundary so both the grouped hash and the tail are exercised.
+static constexpr uint32_t kFrameW = 19, kFrameH = 3, kFrameStride = 96;
+static uint8_t g_scan_frame[kFrameH * kFrameStride] = {};
+
+static bool test_lock_frame(hostlink::Picture* pic) {
+  pthread_mutex_lock(&g_scan_lock);
+  pic->pixels = g_scan_frame;
+  pic->width = kFrameW;
+  pic->height = kFrameH;
+  pic->bytes_per_row = kFrameStride;
+  pic->rgba16f = false;
+  return true;
+}
+
 static void test_unlock_scanout() { pthread_mutex_unlock(&g_scan_lock); }
 
 // Covers panel cursor protocol compatibility ('IDCU' opt-in) and immediate timedwait wakeup
@@ -530,6 +546,7 @@ static void test_panel_cursor_protocol() {
   int port = pick_loopback_port();
   check(port > 0, "ephemeral panel port picked");
   if (port <= 0) return;
+  g_panel_port = port;
 
   hostlink::g_port = port;
   hostlink::set_scanout(test_lock_scanout, test_unlock_scanout);
@@ -621,6 +638,99 @@ static void test_panel_cursor_protocol() {
   hostlink::set_scanout(nullptr, nullptr);
 }
 
+// Covers the BGRA8 hash-then-swizzle scan: RGBA byte order and opaque alpha, row stride,
+// no resend of an unchanged picture, and a fresh send when a pixel changes.
+static void test_panel_frame_swizzle_and_dedup() {
+  check(g_panel_port > 0, "panel port carried over for frame test");
+  if (g_panel_port <= 0) return;
+  for (uint32_t y = 0; y < kFrameH; ++y) {
+    uint8_t* row = g_scan_frame + y * kFrameStride;
+    for (uint32_t b = 0; b < kFrameStride; ++b) row[b] = 0xee;
+    for (uint32_t x = 0; x < kFrameW; ++x) {
+      uint8_t* s = row + x * 4;
+      s[0] = static_cast<uint8_t>(x * 3 + y * 17 + 1);
+      s[1] = static_cast<uint8_t>(x * 5 + y * 11 + 0x40);
+      s[2] = static_cast<uint8_t>(x * 7 + y * 13 + 0x80);
+      s[3] = static_cast<uint8_t>(0x20 + x + y);
+    }
+  }
+  const size_t kFrameBytes = kFrameW * kFrameH * 4;
+  auto expected_rgba = [](uint8_t* out) {
+    for (uint32_t y = 0; y < kFrameH; ++y) {
+      for (uint32_t x = 0; x < kFrameW; ++x) {
+        const uint8_t* s = g_scan_frame + y * kFrameStride + x * 4;
+        uint8_t* d = out + (y * kFrameW + x) * 4;
+        d[0] = s[2];
+        d[1] = s[1];
+        d[2] = s[0];
+        d[3] = 0xff;
+      }
+    }
+  };
+
+  hostlink::set_scanout(test_lock_frame, test_unlock_scanout);
+  const int fd = connect_loopback(g_panel_port);
+  check(fd >= 0, "frame test client connected");
+  if (fd < 0) {
+    hostlink::set_scanout(nullptr, nullptr);
+    return;
+  }
+  bool saw_pw = false, got_first = false;
+  uint8_t got[kFrameW * kFrameH * 4] = {};
+  uint8_t want[kFrameW * kFrameH * 4] = {};
+  for (int i = 0; i < 4 && !(saw_pw && got_first); ++i) {
+    uint32_t hdr[4] = {};
+    if (!recv_exact_timeout(fd, hdr, sizeof hdr, 1000)) break;
+    if (hdr[0] == 0x57504449u) {
+      saw_pw = true;
+    } else if (hdr[0] == 0x42464449u) {
+      expected_rgba(want);
+      check(hdr[1] == kFrameW && hdr[2] == kFrameH, "IDFB dimensions match scanout picture");
+      check(recv_exact_timeout(fd, got, kFrameBytes, 1000), "initial IDFB payload read");
+      check(memcmp(got, want, kFrameBytes) == 0, "BGRA8 picture arrives as RGBA with opaque alpha");
+      got_first = true;
+    } else {
+      check(false, "unexpected packet before initial frame");
+      break;
+    }
+  }
+  check(saw_pw && got_first, "frame test client received IDPW and initial IDFB");
+
+  auto read_frame = [&]() -> bool {
+    uint32_t hdr[4] = {};
+    if (!recv_exact_timeout(fd, hdr, sizeof hdr, 1000)) return false;
+    if (hdr[0] != 0x42464449u || hdr[1] != kFrameW || hdr[2] != kFrameH) return false;
+    return recv_exact_timeout(fd, got, kFrameBytes, 1000);
+  };
+
+  pollfd pfd = {fd, POLLIN, 0};
+  hostlink::changed();
+  check(poll(&pfd, 1, 150) == 0, "identical picture is not sent again");
+
+  g_scan_frame[kFrameStride - 1] ^= 0x5a;  // row padding only: not part of the picture
+  hostlink::changed();
+  check(poll(&pfd, 1, 150) == 0, "row padding change does not resend the picture");
+
+  // Pixel (0, 0) is in the 16-pixel block; pixel (18, 2) is in the scalar tail.
+  g_scan_frame[0] ^= 0x5a;
+  hostlink::changed();
+  expected_rgba(want);
+  check(read_frame() && memcmp(got, want, kFrameBytes) == 0,
+        "changed block pixel resends the RGBA picture");
+
+  g_scan_frame[2 * kFrameStride + 18 * 4 + 2] ^= 0x33;
+  hostlink::changed();
+  expected_rgba(want);
+  check(read_frame() && memcmp(got, want, kFrameBytes) == 0,
+        "changed tail pixel resends the RGBA picture");
+
+  hostlink::changed();
+  check(poll(&pfd, 1, 150) == 0, "picture unchanged after resend is not sent again");
+
+  close(fd);
+  hostlink::set_scanout(nullptr, nullptr);
+}
+
 int main() {
   shm::init();
   torch::init();
@@ -630,6 +740,7 @@ int main() {
   test_inherited_descriptor_writes();
   test_wronly_packet_mode();
   test_panel_cursor_protocol();
+  test_panel_frame_swizzle_and_dedup();
   if (failures != 0) {
     fprintf(stderr, "%d torchtest failure(s)\n", failures);
     return 1;

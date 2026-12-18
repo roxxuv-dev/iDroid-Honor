@@ -234,26 +234,42 @@ uint64_t now_ms() {
   return static_cast<uint64_t>(ts.tv_sec) * 1000 + static_cast<uint64_t>(ts.tv_nsec) / 1000000;
 }
 
-// Reads the picture into `out` as RGBA. Returns a hash of it, or 0 if there is none.
-uint64_t scan(std::vector<uint8_t>* out, uint32_t* width, uint32_t* height) {
+uint64_t now_us() {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return static_cast<uint64_t>(ts.tv_sec) * 1000000 + static_cast<uint64_t>(ts.tv_nsec) / 1000;
+}
+
+uint64_t finish_hash(uint64_t h0, uint64_t h1, uint64_t h2, uint64_t h3) {
+  uint64_t hash = h0 ^ (h1 * 0x9e3779b97f4a7c15ull) ^ (h2 * 0xbf58476d1ce4e5b9ull) ^
+                  (h3 * 0x94d049bb133111ebull);
+  return hash ? hash : 1;
+}
+
+// Reads the picture between lock and unlock and returns its hash (0: none). `out` is filled
+// with RGBA rows only when the hash differs from `sent_hash`: an unchanged BGRA8 picture is
+// a read-only hash pass with no output stores, while a changed one is swizzled before the
+// lock is released so both passes read the same held surface. RGBA16F keeps its single
+// convert-and-hash pass. `changed` says whether `out` holds a picture to send, and
+// `rgba16f` the format read.
+uint64_t scan(std::vector<uint8_t>* out, uint32_t* width, uint32_t* height,
+              uint64_t sent_hash, bool* changed, bool* rgba16f) {
   auto lock = g_scanout_lock.load();
   auto unlock = g_scanout_unlock.load();
   Picture p;
+  *changed = false;
+  *rgba16f = false;
   if (!lock || !unlock || !lock(&p)) return 0;
-  out->resize(static_cast<size_t>(p.width) * p.height * 4);
-  uint8_t* d = out->data();
   constexpr uint64_t kPrime = 0x100000001b3ull;
   uint64_t h0 = 0xcbf29ce484222325ull ^ (static_cast<uint64_t>(p.width) << 32 | p.height);
   uint64_t h1 = 0x9e3779b97f4a7c15ull ^ h0;
   uint64_t h2 = 0xbf58476d1ce4e5b9ull ^ h1;
   uint64_t h3 = 0x94d049bb133111ebull ^ h2;
-#ifdef __aarch64__
-  const uint8x16_t kSwiz = {2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15};
-  const uint8x16_t kAlpha = {0, 0, 0, 0xff, 0, 0, 0, 0xff, 0, 0, 0, 0xff, 0, 0, 0, 0xff};
-#endif
-  for (uint32_t y = 0; y < p.height; ++y) {
-    const uint8_t* s = p.pixels + y * p.bytes_per_row;
-    if (p.rgba16f) {
+  if (p.rgba16f) {
+    out->resize(static_cast<size_t>(p.width) * p.height * 4);
+    uint8_t* d = out->data();
+    for (uint32_t y = 0; y < p.height; ++y) {
+      const uint8_t* s = p.pixels + y * p.bytes_per_row;
       for (uint32_t x = 0; x < p.width; ++x, s += 8, d += 4) {
         __fp16 ch[4];
         memcpy(ch, s, sizeof ch);
@@ -266,19 +282,24 @@ uint64_t scan(std::vector<uint8_t>* out, uint32_t* width, uint32_t* height) {
         memcpy(&px, d, 4);
         h0 = (h0 ^ px) * kPrime;
       }
-      continue;
     }
+    unlock();
+    *width = p.width;
+    *height = p.height;
+    *rgba16f = true;
+    uint64_t hash = finish_hash(h0, h1, h2, h3);
+    *changed = hash != sent_hash;
+    return hash;
+  }
+  for (uint32_t y = 0; y < p.height; ++y) {
+    const uint8_t* s = p.pixels + y * p.bytes_per_row;
     uint32_t x = 0;
 #ifdef __aarch64__
-    for (; x + 16 <= p.width; x += 16, s += 64, d += 64) {
+    for (; x + 16 <= p.width; x += 16, s += 64) {
       uint8x16_t v0 = vld1q_u8(s);
       uint8x16_t v1 = vld1q_u8(s + 16);
       uint8x16_t v2 = vld1q_u8(s + 32);
       uint8x16_t v3 = vld1q_u8(s + 48);
-      vst1q_u8(d, vorrq_u8(vqtbl1q_u8(v0, kSwiz), kAlpha));
-      vst1q_u8(d + 16, vorrq_u8(vqtbl1q_u8(v1, kSwiz), kAlpha));
-      vst1q_u8(d + 32, vorrq_u8(vqtbl1q_u8(v2, kSwiz), kAlpha));
-      vst1q_u8(d + 48, vorrq_u8(vqtbl1q_u8(v3, kSwiz), kAlpha));
       uint64x2_t q0 = veorq_u64(vreinterpretq_u64_u8(v0), vreinterpretq_u64_u8(v2));
       uint64x2_t q1 = veorq_u64(vreinterpretq_u64_u8(v1), vreinterpretq_u64_u8(v3));
       h0 = (h0 ^ vgetq_lane_u64(q0, 0)) * kPrime;
@@ -287,21 +308,49 @@ uint64_t scan(std::vector<uint8_t>* out, uint32_t* width, uint32_t* height) {
       h3 = (h3 ^ vgetq_lane_u64(q1, 1)) * kPrime;
     }
 #endif
-    for (; x < p.width; ++x, s += 4, d += 4) {
+    for (; x < p.width; ++x, s += 4) {
       uint32_t px;
       memcpy(&px, s, 4);
       h0 = (h0 ^ px) * kPrime;
-      d[0] = s[2];
-      d[1] = s[1];
-      d[2] = s[0];
-      d[3] = 0xff;
+    }
+  }
+  const uint64_t hash = finish_hash(h0, h1, h2, h3);
+  const bool different = hash != sent_hash;
+  if (different) {
+    out->resize(static_cast<size_t>(p.width) * p.height * 4);
+    uint8_t* d = out->data();
+#ifdef __aarch64__
+    const uint8x16_t kSwiz = {2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15};
+    const uint8x16_t kAlpha = {0, 0, 0, 0xff, 0, 0, 0, 0xff, 0, 0, 0, 0xff, 0, 0, 0, 0xff};
+#endif
+    for (uint32_t y = 0; y < p.height; ++y) {
+      const uint8_t* s = p.pixels + y * p.bytes_per_row;
+      uint32_t x = 0;
+#ifdef __aarch64__
+      for (; x + 16 <= p.width; x += 16, s += 64, d += 64) {
+        uint8x16_t v0 = vld1q_u8(s);
+        uint8x16_t v1 = vld1q_u8(s + 16);
+        uint8x16_t v2 = vld1q_u8(s + 32);
+        uint8x16_t v3 = vld1q_u8(s + 48);
+        vst1q_u8(d, vorrq_u8(vqtbl1q_u8(v0, kSwiz), kAlpha));
+        vst1q_u8(d + 16, vorrq_u8(vqtbl1q_u8(v1, kSwiz), kAlpha));
+        vst1q_u8(d + 32, vorrq_u8(vqtbl1q_u8(v2, kSwiz), kAlpha));
+        vst1q_u8(d + 48, vorrq_u8(vqtbl1q_u8(v3, kSwiz), kAlpha));
+      }
+#endif
+      for (; x < p.width; ++x, s += 4, d += 4) {
+        d[0] = s[2];
+        d[1] = s[1];
+        d[2] = s[0];
+        d[3] = 0xff;
+      }
     }
   }
   unlock();
   *width = p.width;
   *height = p.height;
-  uint64_t hash = h0 ^ (h1 * 0x9e3779b97f4a7c15ull) ^ (h2 * 0xbf58476d1ce4e5b9ull) ^ (h3 * 0x94d049bb133111ebull);
-  return hash ? hash : 1;
+  *changed = different;
+  return hash;
 }
 
 // One client, on a thread of its own: it gets the picture as it is now, then every change of
@@ -323,6 +372,49 @@ void* serve_client(void* arg) {
   }
   std::vector<uint8_t> out;
   uint64_t sent_hash = 0, scanned_at = 0;
+  // Per-connection counters for the once-a-second timing line in ikernel.log: the panel
+  // link's share of frame pacing is read from it beside the app's own timings.
+  struct LinkStats {
+    uint64_t window_us = 0;
+    uint32_t notify = 0, skipped = 0, scans = 0, changed = 0, unchanged = 0, sent = 0;
+    uint64_t scan_us = 0, scan_max_us = 0, write_us = 0, write_max_us = 0;
+    uint32_t width = 0, height = 0;
+    bool rgba16f = false;
+  } stats;
+  stats.window_us = now_us();
+  auto report = [&](bool force) {
+    const uint64_t now = now_us();
+    const uint64_t elapsed = now - stats.window_us;
+    if (elapsed < 1000000 && !force) return;
+    if (!stats.scans && !stats.sent && !stats.notify) {
+      stats.window_us = now;
+      return;
+    }
+    const uint64_t scan_avg = stats.scans ? stats.scan_us / stats.scans : 0;
+    const uint64_t write_avg = stats.sent ? stats.write_us / stats.sent : 0;
+    char stamp[32] = "";
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME, &ts) == 0) {
+      struct tm tmv;
+      if (localtime_r(&ts.tv_sec, &tmv))
+        strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", &tmv);
+    }
+    logf("%s  ikernel: panel link: %ux%u %s over %llu ms: notify %u skipped %u scans %u changed %u "
+         "unchanged %u sent %u; scan avg %llu.%llu max %llu.%llu ms; write avg %llu.%llu max "
+         "%llu.%llu ms",
+         stamp, stats.width, stats.height, stats.rgba16f ? "rgba16f" : "bgra8",
+         (unsigned long long)(elapsed / 1000), stats.notify, stats.skipped, stats.scans,
+         stats.changed, stats.unchanged, stats.sent,
+         (unsigned long long)(scan_avg / 1000), (unsigned long long)(scan_avg % 1000 / 100),
+         (unsigned long long)(stats.scan_max_us / 1000),
+         (unsigned long long)(stats.scan_max_us % 1000 / 100),
+         (unsigned long long)(write_avg / 1000), (unsigned long long)(write_avg % 1000 / 100),
+         (unsigned long long)(stats.write_max_us / 1000),
+         (unsigned long long)(stats.write_max_us % 1000 / 100));
+    stats.window_us = now_us();
+    stats.notify = stats.skipped = stats.scans = stats.changed = stats.unchanged = stats.sent = 0;
+    stats.scan_us = stats.scan_max_us = stats.write_us = stats.write_max_us = 0;
+  };
   int sent_power = -1;
   uint32_t sent_brightness = 0;
   uint32_t sent_sensor_us[kSensors + 1] = {};  // a new client samples nothing
@@ -334,6 +426,7 @@ void* serve_client(void* arg) {
     return 0;
   };
   while (true) {
+    report(false);
     uint32_t hdr[4] = {};
     std::vector<uint8_t> cursor_copy;
     bool gone = false;
@@ -358,6 +451,8 @@ void* serve_client(void* arg) {
         continue;
       }
       if (!client.host_shown && g_changes - seen == g_host_changes - seen_host) {
+        stats.notify += g_changes - seen;
+        stats.skipped += g_changes - seen;
         seen = g_changes;
         seen_host = g_host_changes;
         continue;
@@ -373,6 +468,7 @@ void* serve_client(void* arg) {
         pthread_cond_timedwait(&g_cond, &g_lock, &until);
         continue;
       }
+      stats.notify += g_changes - seen;
       seen = g_changes;
       seen_host = g_host_changes;
       break;
@@ -416,15 +512,38 @@ void* serve_client(void* arg) {
     }
     scanned_at = now_ms();
     uint32_t w = 0, h = 0;
-    uint64_t hash = scan(&out, &w, &h);
-    if (!hash || hash == sent_hash) continue;  // nothing to show, or the same picture again
+    bool different = false, rgba16f = false;
+    const uint64_t scan_start = now_us();
+    uint64_t hash = scan(&out, &w, &h, sent_hash, &different, &rgba16f);
+    const uint64_t scan_us = now_us() - scan_start;
+    ++stats.scans;
+    stats.scan_us += scan_us;
+    if (scan_us > stats.scan_max_us) stats.scan_max_us = scan_us;
+    if (w && h) {
+      stats.width = w;
+      stats.height = h;
+      stats.rgba16f = rgba16f;
+    }
+    if (!hash) continue;  // nothing to show
+    if (!different) {
+      ++stats.unchanged;  // the same picture again
+      continue;
+    }
+    ++stats.changed;
     sent_hash = hash;
     hdr[0] = kFrameMagic;
     hdr[1] = w;
     hdr[2] = h;
     hdr[3] = seen;
-    if (!write_all(fd, hdr, sizeof hdr) || !write_all(fd, out.data(), out.size())) break;
+    const uint64_t write_start = now_us();
+    const bool wrote = write_all(fd, hdr, sizeof hdr) && write_all(fd, out.data(), out.size());
+    const uint64_t write_us = now_us() - write_start;
+    stats.write_us += write_us;
+    if (write_us > stats.write_max_us) stats.write_max_us = write_us;
+    if (!wrote) break;
+    ++stats.sent;
   }
+  report(true);
   shutdown(fd, SHUT_RDWR);
   pthread_join(reader, nullptr);
   close(fd);
