@@ -55,8 +55,8 @@ final class Ui {
         info = a.getColor(R.color.info);
         warn = a.getColor(R.color.warn);
         error = a.getColor(R.color.error);
-        radius = dp(12);
-        rowHeight = dp(52);
+        radius = dp(20);
+        rowHeight = dp(60);
     }
 
     int dp(float v) {
@@ -143,15 +143,20 @@ final class Ui {
         LinearLayout g = new LinearLayout(a);
         g.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bgDrawable = new GradientDrawable();
-        bgDrawable.setColor(card);
+        bgDrawable = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[] {a.getColor(R.color.card_top), a.getColor(R.color.card)});
         bgDrawable.setCornerRadius(radius);
-        if (stroke != 0) bgDrawable.setStroke(dp(2), stroke);
+        bgDrawable.setStroke(dp(1), stroke != 0 ? stroke : a.getColor(R.color.card_line));
         g.setBackground(bgDrawable);
         g.setClipToOutline(true);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(heading != null ? 8 : 20);
+        lp.topMargin = dp(heading != null ? 10 : 18);
         body.addView(g, lp);
+        g.setAlpha(0f);
+        g.setTranslationY(dp(12));
+        g.post(() -> g.animate().alpha(1f).translationY(0f).setDuration(360)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator()).start());
         return g;
     }
 
@@ -207,7 +212,12 @@ final class Ui {
         r.setMinimumHeight(rowHeight);
         if (click != null) {
             r.setBackground(ripple());
-            r.setOnClickListener(click);
+            r.setOnClickListener(v -> {
+                r.animate().scaleX(0.985f).scaleY(0.985f).setDuration(75).withEndAction(() ->
+                        r.animate().scaleX(1f).scaleY(1f).setDuration(150)
+                                .setInterpolator(new android.view.animation.OvershootInterpolator(1.15f)).start()).start();
+                click.onClick(v);
+            });
         }
         LinearLayout texts = new LinearLayout(a);
         texts.setOrientation(LinearLayout.VERTICAL);
@@ -377,9 +387,9 @@ final class Ui {
     }
 
     private Drawable ripple() {
-        int rippleColor = (textPrimary & 0x00FFFFFF) | 0x22000000;
+        int rippleColor = (accent & 0x00FFFFFF) | 0x33000000;
         return new RippleDrawable(ColorStateList.valueOf(rippleColor), null,
-                new ColorDrawable(textPrimary));
+                new ColorDrawable(card));
     }
 
     // ---- the glass sheet (the install history, the guest quick actions) ----
