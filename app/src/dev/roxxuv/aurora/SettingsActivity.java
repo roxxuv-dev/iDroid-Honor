@@ -428,7 +428,7 @@ public final class SettingsActivity extends Activity {
             row(graphics, getString(R.string.settings_gpu_driver), getString(picked.label),
                     v -> chooseDriverMode(picked));
             android.content.SharedPreferences gpuPrefs = getSharedPreferences("panel", MODE_PRIVATE);
-            if (Gpu.carries(this, Gpu.DriverMode.PANVK)) {
+            if (Gpu.showPanvkCpuCompositor(picked, Gpu.carries(this, Gpu.DriverMode.PANVK))) {
                 ui.switchRow(graphics, getString(R.string.settings_gpu_panvk_apps),
                         getString(R.string.settings_gpu_panvk_apps_detail),
                         Gpu.panvkCpuCompositorEnabled(this),
