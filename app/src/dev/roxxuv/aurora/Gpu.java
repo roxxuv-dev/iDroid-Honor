@@ -455,6 +455,11 @@ final class Gpu {
         return mode == DriverMode.AUTO || hasDriver(c, Driver.valueOf(mode.name()));
     }
 
+    /** Keep PanVK's tuning visible when it is selected, even if its bundled-library probe fails. */
+    static boolean showPanvkCpuCompositor(DriverMode selected, boolean carriesPanvk) {
+        return selected == DriverMode.PANVK || carriesPanvk;
+    }
+
     private static List<String> driver(Context c, Driver drv) {
         List<String> o = new ArrayList<>();
         if (drv == Driver.SYSTEM) return o;
