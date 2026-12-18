@@ -14,6 +14,12 @@ public class GpuDriverTest {
     }
 
     private static void checkAttempts() {
+        if (!Gpu.showPanvkCpuCompositor(Gpu.DriverMode.PANVK, false))
+            throw new AssertionError("selected PanVK must expose its compositor setting");
+        if (!Gpu.showPanvkCpuCompositor(Gpu.DriverMode.AUTO, true))
+            throw new AssertionError("available PanVK must expose its compositor setting");
+        if (Gpu.showPanvkCpuCompositor(Gpu.DriverMode.SYSTEM, false))
+            throw new AssertionError("system driver must not expose PanVK compositor setting");
         List<Gpu.Driver> system = Arrays.asList(Gpu.Driver.SYSTEM);
         List<Gpu.Driver> bundled = Arrays.asList(Gpu.Driver.TURNIP, Gpu.Driver.SYSTEM, Gpu.Driver.PANVK);
         // All normal drivers, in the requested order, before any small-floor attempt.
