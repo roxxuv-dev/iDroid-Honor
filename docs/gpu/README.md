@@ -13,6 +13,9 @@ drivers). For build instructions, architecture overview, and test commands, see
 - [Reading Mali-G57 PanVK diagnostics](mali-g57-panvk-diagnostics.md) — what to capture in the
   next `files/gpu-host.log` and how to decompose pipeline, cache, allocation, import, and fence
   costs from the existing counters before adding instrumentation or trying r11.
+- [Mali-G57 PanVK boot timeline (2026-12-18)](mali-g57-panvk-boot-2026-12-18.md) — the aligned
+  `aurora-boot.log` / `gpu-host.log` timeline of the first baseline capture, showing the 62–72 s
+  boot spent in guest-side gaps rather than GPU host pipeline, allocation, or fence work.
 - [Where the frame threads run: the host's CPU placement](soc-cpu-placement.md) — how `gpu-host`
   reads a heterogeneous CPU's clusters from its `cpufreq` policies, which threads it places and
   how often it looks, what a Snapdragon 8s Gen 4 (SM8735) gives, and the log lines that say

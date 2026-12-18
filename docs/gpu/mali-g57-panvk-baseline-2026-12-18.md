@@ -134,7 +134,8 @@ CI; both APKs share the signer certificate and keystore; all four native
 libraries are byte-identical; the bundled driver and `meta.json` describe r10;
 the local branch was clean at `d2e5993` when this note was written.
 
-Outstanding: the phone-side effect of CPU compositing and the Mesa-DB cache,
-and the actual pipeline/allocation/fence breakdown, require a fresh
-`files/gpu-host.log` from the device. A green CI build alone proves none of
-those.
+Outstanding: the phone-side effect of CPU compositing and the Mesa-DB cache, and the actual
+pipeline/allocation/fence breakdown, require a fresh `files/gpu-host.log` from the device. A
+green CI build alone proves none of those. The first capture after this note is analyzed in
+[mali-g57-panvk-boot-2026-12-18.md](mali-g57-panvk-boot-2026-12-18.md); it attributes the
+62–72 s boot to guest-side gaps, not GPU host work.

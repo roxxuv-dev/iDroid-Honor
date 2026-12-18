@@ -20,9 +20,17 @@ If possible capture both, one log each, and label them:
 - first boot after install (cold Mesa-DB cache);
 - second boot (warm Mesa-DB cache) with the same scrolling workload.
 
-Export the log with Aurora's Share Logs, which includes `files/gpu-host.log`.
+Export the log with Aurora's Share Logs, which includes `files/gpu-host.log`
+and, since commit `b86d956`, the boot trace `files/aurora-boot.log`, the state
+files `files/gpu-driver` and `files/display-mode`, and the setup logs. Earlier
+builds listed those files in `device.txt` but omitted them from the ZIP.
 The app clears `gpu-host.log` the next time it starts the host, so take the log
 before restarting the app or rebooting.
+
+The first baseline capture is read in
+[mali-g57-panvk-boot-2026-12-18.md](mali-g57-panvk-boot-2026-12-18.md): its
+62–72 s boot was dominated by guest-side gaps, while boot-side host pipeline
+and allocation work stayed in the hundreds of milliseconds.
 
 For a targeted decomposition run only, `files/gpu-host.args` can add the
 compile line's render-parts breakdown (one argument per line, replacing the
