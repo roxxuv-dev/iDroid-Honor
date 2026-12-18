@@ -163,6 +163,26 @@ class DisplayOut {
   void reset_counts_locked(double since) {
     since_ = since;
     frames_ = presented_ = released_ = dropped_ = waited_ = 0;
+    fence_waits_ = fence_timeouts_ = acquire_failures_ = send_failures_ = 0;
+    fence_wait_ms_total_ = fence_wait_ms_max_ = release_wait_ms_total_ = release_wait_ms_max_ = 0;
+  }
+
+  // At most once a second while frames reach the app or are dropped on a fence or a send: the
+  // interval's counts and waits, so a run of drops still shows in the log.
+  void report_if_due_locked() {
+    const double t = now();
+    if (!since_) since_ = t;
+    const double elapsed = t - since_;
+    if (elapsed < 1.0) return;
+    const double fence_avg = fence_waits_ ? static_cast<double>(fence_wait_ms_total_) / fence_waits_ : 0.0;
+    const double release_avg = waited_ ? static_cast<double>(release_wait_ms_total_) / waited_ : 0.0;
+    say_("the display: %u frames to the app in %.2f s (%u presents asked, %u released, %u dropped: %u "
+         "acquire-fence timeouts, %u send failures; %zu held; %u acquires failed; %u waits for release "
+         "avg %.1f ms max %lld ms; %u fence waits avg %.1f ms max %lld ms)",
+         frames_, elapsed, presented_, released_, dropped_, fence_timeouts_, send_failures_, held_.size(),
+         acquire_failures_, waited_, release_avg, release_wait_ms_max_, fence_waits_, fence_avg,
+         fence_wait_ms_max_);
+    reset_counts_locked(t);
   }
 
   static void release_buffers(const std::vector<AHardwareBuffer*>& buffers) {
@@ -218,7 +238,13 @@ class DisplayOut {
     if (source == reader_ && held_.size() == kImages) {
       // SurfaceFlinger may still be scanning out the oldest image.
       ++waited_;
+      const auto wait_start = std::chrono::steady_clock::now();
       image_released_.wait(hold, [&] { return held_.size() < kImages || retired_ || source != reader_; });
+      const auto wait_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                               std::chrono::steady_clock::now() - wait_start)
+                               .count();
+      release_wait_ms_total_ += static_cast<uint64_t>(wait_ms);
+      if (wait_ms > release_wait_ms_max_) release_wait_ms_max_ = wait_ms;
     }
     // The new producer may draw before the replacement call returns. Drain its
     // frames while there is no link. Never acquire from the retired reader.
@@ -227,6 +253,7 @@ class DisplayOut {
     int fence = -1;
     media_status_t r = AImageReader_acquireNextImageAsync(source, &image, &fence);
     if (r != AMEDIA_OK || !image) {
+      ++acquire_failures_;
       if (++failures_ <= 5) say_("the display: no image of a presented frame (%d)", r);
       return;
     }
@@ -244,12 +271,17 @@ class DisplayOut {
           std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
                                                                 fence_wait_start)
               .count();
+      ++fence_waits_;
+      fence_wait_ms_total_ += static_cast<uint64_t>(fence_wait_ms);
+      if (fence_wait_ms > fence_wait_ms_max_) fence_wait_ms_max_ = fence_wait_ms;
       if (waited <= 0 || !(p.revents & POLLIN)) {
         if (++failures_ <= 5)
           say_("the display: PanVK acquire fence did not signal after %lld ms (poll=%d, revents=%#x)",
                static_cast<long long>(fence_wait_ms), waited, p.revents);
         AImage_deleteAsync(image, fence);
         ++dropped_;
+        ++fence_timeouts_;
+        report_if_due_locked();
         return;
       }
       // A signalled fence should be nearly free. Record unusually slow waits so
@@ -309,19 +341,14 @@ class DisplayOut {
       shutdown(link_, SHUT_RDWR);
       AImage_deleteAsync(image, fence);
       ++dropped_;
+      ++send_failures_;
+      report_if_due_locked();
       return;
     }
     if (fence >= 0) close(fence);
     held_[seq] = image;
     ++frames_;
-    const double t = now();
-    if (!since_) since_ = t;
-    if (t - since_ >= 1.0) {
-      say_("the display: %u frames to the app in %.2f s (%u presents asked, %u released, %u dropped, %u waits "
-          "for release, %zu held)",
-          frames_, t - since_, presented_, released_, dropped_, waited_, held_.size());
-      reset_counts_locked(t);
-    }
+    report_if_due_locked();
   }
 
   // The relay, for as long as it lives, again and again: the app may come and go.
@@ -471,4 +498,7 @@ class DisplayOut {
   uint32_t seq_ = 0;
   double since_ = 0;
   uint32_t frames_ = 0, presented_ = 0, released_ = 0, dropped_ = 0, waited_ = 0, failures_ = 0;
+  uint32_t fence_waits_ = 0, fence_timeouts_ = 0, acquire_failures_ = 0, send_failures_ = 0;
+  uint64_t fence_wait_ms_total_ = 0, release_wait_ms_total_ = 0;
+  long long fence_wait_ms_max_ = 0, release_wait_ms_max_ = 0;
 };
