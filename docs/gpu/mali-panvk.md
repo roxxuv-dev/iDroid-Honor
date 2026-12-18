@@ -27,8 +27,11 @@ is below `metal2vulkan-runtime`'s Vulkan 1.3 floor (e.g. Vulkan 1.1.177).
 4. **Runtime tuning (`app/src/dev/idroid/panel/Gpu.java`):**
    - Keeps refresh rate at 60 Hz only when running under `M2V_SMALL_FLOOR=1` (e.g. 2-core
      Mali-G57); GPUs that pass the standard floor keep native high refresh rates (e.g. 120 Hz).
-   - Enables Mesa's size-bounded disk shader cache (`MESA_SHADER_CACHE_DIR`, 512 MiB) and
-     async submit thread (`MESA_VK_ENABLE_SUBMIT_THREAD=1`).
+   - When a phone needs the small-floor PanVK path, the apps use the GPU while `backboardd`
+     composites on the CPU. This keeps the small Mali GPU focused on app rendering.
+   - Uses Mesa-DB's persistent on-disk shader cache with a 1 GiB bound and cache hit/miss
+     statistics (`MESA_DISK_CACHE_DATABASE`, `MESA_SHADER_CACHE_SHOW_STATS`), plus the async
+     submit thread (`MESA_VK_ENABLE_SUBMIT_THREAD=1`).
 
 ## Building
 

@@ -361,8 +361,12 @@ final class Gpu {
         for (Driver driver : drivers) {
             if (device == Device.WATCH)
                 order.add(new Attempt(driver, true, false, Probe.APPS));
-            else if (driver == Driver.PANVK)
-                order.add(new Attempt(driver, true, false, appsOnly ? Probe.APPS : Probe.EXPERIMENTAL));
+            else if (driver == Driver.PANVK) {
+                // On phones, keep the window server compositor on the CPU when PanVK needs
+                // the small floor. This leaves the Mali GPU available for app rendering.
+                Probe mode = appsOnly || device == Device.PHONE ? Probe.APPS : Probe.EXPERIMENTAL;
+                order.add(new Attempt(driver, true, false, mode));
+            }
             else if (device == Device.PHONE)
                 order.add(new Attempt(driver, true, false, Probe.SERVICES));
         }
@@ -503,7 +507,12 @@ final class Gpu {
         b.environment().put("HOME", dir.getPath());
         b.environment().put("XDG_CACHE_HOME", new File(dir, ".cache").getPath());
         b.environment().put("MESA_SHADER_CACHE_DIR", mesaCache.getPath());
-        b.environment().put("MESA_SHADER_CACHE_MAX_SIZE", "512M");
+        // Keep Mesa's compiled shader cache across boots with the default-sized budget.
+        // Mesa-DB reduces the many-file cache's disk footprint; stats let the next capture
+        // show whether warm boots are reusing shaders rather than compiling them again.
+        b.environment().put("MESA_SHADER_CACHE_MAX_SIZE", "1G");
+        b.environment().put("MESA_DISK_CACHE_DATABASE", "1");
+        b.environment().put("MESA_SHADER_CACHE_SHOW_STATS", "true");
         if (small) b.environment().put("M2V_SMALL_FLOOR", "1");
         b.environment().put("TMPDIR", new File(dir, "tmp").getPath());
         return b.start();

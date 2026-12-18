@@ -24,7 +24,12 @@ public class GpuDriverTest {
         checkAttempt(phone.get(3), Gpu.Driver.SYSTEM, true, true, Gpu.Probe.APPS);
         checkAttempt(phone.get(4), Gpu.Driver.TURNIP, true, false, Gpu.Probe.SERVICES);
         checkAttempt(phone.get(5), Gpu.Driver.SYSTEM, true, false, Gpu.Probe.SERVICES);
-        checkAttempt(phone.get(6), Gpu.Driver.PANVK, true, false, Gpu.Probe.EXPERIMENTAL);
+        // The small-floor PanVK fallback on phones leaves backboardd compositing on CPU.
+        checkAttempt(phone.get(6), Gpu.Driver.PANVK, true, false, Gpu.Probe.APPS);
+        // Other device classes keep the existing small-floor PanVK behavior.
+        List<Gpu.Attempt> padPanvk = Gpu.attempts(Device.PAD,
+                Arrays.asList(Gpu.Driver.PANVK), false, false);
+        checkAttempt(padPanvk.get(1), Gpu.Driver.PANVK, true, false, Gpu.Probe.EXPERIMENTAL);
         // A package without the shim retains the wallpaper and camera path.
         List<Gpu.Attempt> bare = Gpu.attempts(Device.PHONE, system, false, false);
         if (bare.size() != 2) throw new AssertionError("unexpected attempt without shim");
