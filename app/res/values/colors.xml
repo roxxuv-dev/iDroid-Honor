@@ -1,26 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#071432</color>
-
-    <!-- The app's one palette: SettingsActivity, SetupActivity and every dialog. A screen
-         names a role, never a raw colour, so the whole app can change together. -->
-    <color name="bg">#FF000000</color>
-    <color name="card">#FF1C1C1E</color>
-    <color name="line">#FF38383A</color>
-    <color name="text_primary">#FFF5F5F7</color>
-    <color name="text_secondary">#FF8E8E93</color>
-    <color name="accent">#FF4C9DFF</color>
-    <color name="ok">#FF4C9DFF</color>
-    <color name="info">#FF0A84FF</color>
-    <color name="warn">#FFFFB340</color>
-    <color name="error">#FFFF453A</color>
-
-    <!-- The glass the install history and the guest quick actions float on. -->
-    <color name="glass_top">#F0434A57</color>
-    <color name="glass_bottom">#F51C1E27</color>
-    <color name="glass_line">#77FFFFFF</color>
-
-    <!-- Dialog text and filled input fields. -->
-    <color name="dialog_message">#FFD1D1D6</color>
-    <color name="dialog_input_fill">#FF2C2C2E</color>
+    <!-- Aurora's refreshed midnight palette. Launcher artwork remains unchanged. -->
+    <color name="bg">#FF080B14</color>
+    <color name="card">#FF151C2B</color>
+    <color name="card_top">#FF1B263A</color>
+    <color name="card_line">#FF29364D</color>
+    <color name="line">#FF29364D</color>
+    <color name="text_primary">#FFF4F7FF</color>
+    <color name="text_secondary">#FF9AA8BF</color>
+    <color name="accent">#FF8B9CFF</color>
+    <color name="ok">#FF63DDB2</color>
+    <color name="info">#FF8B9CFF</color>
+    <color name="warn">#FFFFC777</color>
+    <color name="error">#FFFF718B</color>
+    <color name="glass_top">#F02A3854</color>
+    <color name="glass_bottom">#F5101522</color>
+    <color name="glass_line">#668B9CFF</color>
+    <color name="dialog_message">#FFD9E1F2</color>
+    <color name="dialog_input_fill">#FF202A3D</color>
 </resources>
