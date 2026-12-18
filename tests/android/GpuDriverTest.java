@@ -24,8 +24,12 @@ public class GpuDriverTest {
         checkAttempt(phone.get(3), Gpu.Driver.SYSTEM, true, true, Gpu.Probe.APPS);
         checkAttempt(phone.get(4), Gpu.Driver.TURNIP, true, false, Gpu.Probe.SERVICES);
         checkAttempt(phone.get(5), Gpu.Driver.SYSTEM, true, false, Gpu.Probe.SERVICES);
-        // The small-floor PanVK fallback on phones leaves backboardd compositing on CPU.
+        // The small-floor PanVK fallback on phones uses CPU composition by default.
         checkAttempt(phone.get(6), Gpu.Driver.PANVK, true, false, Gpu.Probe.APPS);
+        // Keep a reversible A/B option: the original experimental path remains selectable.
+        List<Gpu.Attempt> panvkGpuCompositor = Gpu.attempts(Device.PHONE,
+                Arrays.asList(Gpu.Driver.PANVK), false, false, false);
+        checkAttempt(panvkGpuCompositor.get(1), Gpu.Driver.PANVK, true, false, Gpu.Probe.EXPERIMENTAL);
         // Other device classes keep the existing small-floor PanVK behavior.
         List<Gpu.Attempt> padPanvk = Gpu.attempts(Device.PAD,
                 Arrays.asList(Gpu.Driver.PANVK), false, false);

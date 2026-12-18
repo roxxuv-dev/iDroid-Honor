@@ -329,10 +329,17 @@ final class Gpu {
         }
     }
 
+    /** Whether PanVK's small-floor phone path leaves backboardd compositing on the CPU. */
+    static boolean panvkCpuCompositorEnabled(Context c) {
+        return c.getSharedPreferences("panel", Context.MODE_PRIVATE)
+                .getBoolean("gpu_panvk_cpu_compositor", true);
+    }
+
     private static List<Attempt> attempts(Context c, File home, Device device) {
         boolean shim = new File(c.getApplicationInfo().nativeLibraryDir, SHIM).isFile();
         boolean appsOnly = device != Device.MAC && new File(home, "gpu-apps-only").exists();
-        List<Attempt> order = attempts(device, drivers(c, home), shim, appsOnly);
+        List<Attempt> order = attempts(device, drivers(c, home), shim, appsOnly,
+                panvkCpuCompositorEnabled(c));
         // A driver picked in Settings is the only one tried, so that what is on the screen
         // (and in the logs) is that driver's: the CPU where it does not start.
         Driver picked = pickedDriver(c);
@@ -349,6 +356,11 @@ final class Gpu {
     }
 
     static List<Attempt> attempts(Device device, List<Driver> drivers, boolean shim, boolean appsOnly) {
+        return attempts(device, drivers, shim, appsOnly, true);
+    }
+
+    static List<Attempt> attempts(Device device, List<Driver> drivers, boolean shim, boolean appsOnly,
+            boolean panvkCpuCompositor) {
         List<Attempt> order = new ArrayList<>();
         for (Driver driver : drivers) {
             Probe mode = driver == Driver.PANVK ? Probe.EXPERIMENTAL : Probe.YES;
@@ -364,7 +376,8 @@ final class Gpu {
             else if (driver == Driver.PANVK) {
                 // On phones, keep the window server compositor on the CPU when PanVK needs
                 // the small floor. This leaves the Mali GPU available for app rendering.
-                Probe mode = appsOnly || device == Device.PHONE ? Probe.APPS : Probe.EXPERIMENTAL;
+                Probe mode = appsOnly || (device == Device.PHONE && panvkCpuCompositor)
+                        ? Probe.APPS : Probe.EXPERIMENTAL;
                 order.add(new Attempt(driver, true, false, mode));
             }
             else if (device == Device.PHONE)
