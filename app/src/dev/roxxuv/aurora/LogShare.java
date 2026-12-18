@@ -22,15 +22,13 @@ import java.util.zip.ZipOutputStream;
 /**
  * The logs, for a problem's report: one ZIP archive, shared with what the user picks (the
  * settings' "share the logs", SettingsActivity), through LogProvider. In it: this device and
- * app (SettingsActivity.device), what files/ holds, ikernel's log and those of the GPU's host
- * and the firmware's preparation, the debugging files beside them, this app's logcat and iOS's
+ * app (SettingsActivity.device), what files/ holds, ikernel's log, the boot trace, the GPU host's
+ * and firmware preparation's logs, the small state files beside them, this app's logcat and iOS's
  * crash reports. A log is its last LOG_TAIL bytes: ikernel's grows for as long as iOS runs.
  */
 final class LogShare {
     private static final long LOG_TAIL = 16L << 20, LOGCAT_TAIL = 4L << 20, CRASH_TAIL = 1L << 20;
     private static final int CRASH_REPORTS = 30;
-    private static final String[] LOGS = {"ikernel.log", "gpu-host.log", "gpu-probe.log", "fwprep.log", "fwprep-job.log", "fwprep-registry.log"};
-    private static final String[] SETTINGS = {"ikernel.args", "ikernel.run", "gpu-host.args"};
     private static final String[] CRASH_DIRS = {
         "root/private/var/mobile/Library/Logs/CrashReporter", "root/private/var/root/Library/Logs/CrashReporter",
     };
@@ -44,8 +42,8 @@ final class LogShare {
             text(out, "device.txt", "Collected " + new Date() + "\n\n" + SettingsActivity.device(c)
                     + "- Saved IPv4 default route: " + NetworkSummary.ipv4(new File(home, "network-v4"))
                     + "\n\n" + listing(home));
-            for (String name : LOGS) tail(out, name, new File(home, name), LOG_TAIL);
-            for (String name : SETTINGS) tail(out, name, new File(home, name), LOG_TAIL);
+            for (String name : LogFiles.LOGS) tail(out, name, new File(home, name), LOG_TAIL);
+            for (String name : LogFiles.STATE) tail(out, name, new File(home, name), LOG_TAIL);
             tail(out, PREVIOUS, new File(home, PREVIOUS), PREVIOUS_BYTES);
             logcat(out);
             for (String d : CRASH_DIRS) crashReports(out, new File(home, d));
