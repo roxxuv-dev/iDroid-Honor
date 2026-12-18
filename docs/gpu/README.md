@@ -7,6 +7,12 @@ drivers). For build instructions, architecture overview, and test commands, see
 
 ## Documents
 
+- [Mali-G57 PanVK baseline (2026-12-18)](mali-g57-panvk-baseline-2026-12-18.md) — the
+  device-known-good build (#90), the metadata-corrected signed rebuild (#93), their APK and
+  native-library hashes, signing compatibility, source pins, and the isolated r11 delta.
+- [Reading Mali-G57 PanVK diagnostics](mali-g57-panvk-diagnostics.md) — what to capture in the
+  next `files/gpu-host.log` and how to decompose pipeline, cache, allocation, import, and fence
+  costs from the existing counters before adding instrumentation or trying r11.
 - [Where the frame threads run: the host's CPU placement](soc-cpu-placement.md) — how `gpu-host`
   reads a heterogeneous CPU's clusters from its `cpufreq` policies, which threads it places and
   how often it looks, what a Snapdragon 8s Gen 4 (SM8735) gives, and the log lines that say
