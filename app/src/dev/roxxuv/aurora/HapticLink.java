@@ -41,19 +41,21 @@ final class HapticLink implements Closeable {
     private volatile boolean closed;
     private LocalSocket current;  // guarded by this
 
-    /** Null where the socket cannot be made: iOS goes without haptics. */
+    /** Null for macOS (its audio driver has no actuator) or if the socket cannot be made. */
     static HapticLink open(Context c, IntSupplier audioLatencyMs) {
+        Device device = Device.current(c);
+        if (device == Device.MAC) return null;
         try {
-            return new HapticLink(c, audioLatencyMs);
+            return new HapticLink(c, device.home(c), audioLatencyMs);
         } catch (IOException e) {
             Log.w(TAG, "cannot serve haptics", e);
             return null;
         }
     }
 
-    private HapticLink(Context c, IntSupplier audioLatencyMs) throws IOException {
+    private HapticLink(Context c, File home, IntSupplier audioLatencyMs) throws IOException {
         app = c.getApplicationContext();
-        File path = new File(Kernel.home(c), "haptic.sock");  // beside the root: where ikernel looks
+        File path = new File(home, "haptic.sock");  // beside the root: where ikernel looks
         path.delete();  // only here: as this link closes, the next one's may be there
         bound = new LocalSocket(LocalSocket.SOCKET_SEQPACKET);
         try {
@@ -131,6 +133,7 @@ final class HapticLink implements Closeable {
                     else if (System.currentTimeMillis() > deadline) return;
                 }
                 int timeout = detector != null ? (detector.active() ? STOPPED_MS : -1) : 200;
+                if (detector != null && detector.awaitingAttack()) timeout = 16; // three 256-frame cycles
                 if (Os.poll(new StructPollfd[] {poll}, timeout) == 0) {
                     if (detector != null) detector.end();
                     continue;
@@ -180,6 +183,11 @@ final class HapticLink implements Closeable {
                     if (!closed) target = ready;
                 }
             });
+        }
+
+        @Override
+        public synchronized boolean separateAttacks() {
+            return target != null && target.separateAttacks();
         }
 
         private synchronized void dispatch(Runnable action, boolean sustain) {
