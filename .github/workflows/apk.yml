@@ -63,7 +63,10 @@ jobs:
             done
 
       - name: Make build scripts executable
-        run: chmod +x scripts/*.sh   # all of the history and its tags: the app's version (scripts/build-apk.sh)
+        run: |
+          # chmod does not change the source; keep it out of git describe --dirty.
+          git config core.filemode false
+          chmod +x scripts/*.sh
 
       - name: Validate JNI exports
         run: python3 tests/android/test_jni.py
