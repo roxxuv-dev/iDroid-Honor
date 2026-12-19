@@ -9,4 +9,9 @@
     <string name="phone_points">寬 %1$d 點 · 點數越少，介面越大</string>
     <string name="phone_next_boot">已儲存。在安卓應用設定中強行停止 iDroid，再重新開啟即可生效。預設寬度為 390 點，倍率為 3×。</string>
     <string name="phone_quality_auto">自動 · 啟動時安卓處於省電模式用 2×，否則用 3×</string>
+    <string name="phone_fake_fps">影格生成</string>
+    <string name="phone_fake_fps_detail">立即生效；在已渲染的畫面之間交叉淡入淡出。</string>
+    <string name="phone_fake_fps_off">關閉</string>
+    <string name="phone_fake_fps_value">最高 %1$d fps</string>
+    <string name="phone_fake_fps_help">在應用程式收到的畫面之間加入假影格：每個新畫面會從上一張由 CPU 渲染的畫面交叉淡入，而不是直接切換，速率最高為所選值（最大 30 fps）。立即生效，無須等到下次啟動。假影格不會增加新細節，也不會讓 iOS 更新得更快；每張新畫面最多可增加 250 ms 的視覺過渡，且不影響 GPU 圖層。</string>
 </resources>

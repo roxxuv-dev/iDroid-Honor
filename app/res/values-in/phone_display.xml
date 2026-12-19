@@ -11,4 +11,9 @@
     <string name="phone_points">Lebar %1$d pt · makin kecil angkanya, makin besar antarmuka</string>
     <string name="phone_next_boot">Disimpan. Paksa berhenti iDroid di Pengaturan aplikasi Android lalu buka lagi untuk menerapkannya. Bawaannya 390 pt pada 3×.</string>
     <string name="phone_quality_auto">Otomatis · 2× jika Penghemat Baterai Android aktif saat mulai, jika tidak 3×</string>
+    <string name="phone_fake_fps">Pembuatan frame</string>
+    <string name="phone_fake_fps_detail">Berlaku segera; beralih silang di antara gambar yang dirender.</string>
+    <string name="phone_fake_fps_off">Mati</string>
+    <string name="phone_fake_fps_value">Hingga %1$d fps</string>
+    <string name="phone_fake_fps_help">Menambahkan frame palsu di antara gambar yang diterima aplikasi: setiap gambar baru beralih silang dari gambar hasil render CPU sebelumnya alih-alih langsung berganti, hingga laju yang dipilih (maksimum 30 fps). Berlaku segera, tidak saat boot berikutnya. Frame palsu tidak menambah detail baru atau membuat iOS memperbarui lebih cepat, dapat menambah hingga 250 ms transisi visual per gambar baru, dan tidak memengaruhi lapisan GPU.</string>
 </resources>

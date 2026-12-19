@@ -99,6 +99,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private boolean nativeSizeLayout;  // guarded by lock, with screen
     private final SharedPreferences.OnSharedPreferenceChangeListener phoneDisplayChanged = (prefs, key) -> {
         if (key == null || PhoneDisplay.PIXEL_PERFECT.equals(key)) refreshPixelPerfect(prefs);
+        if (key == null || PhoneDisplay.FAKE_FPS.equals(key)) refreshFakeFps(prefs);
     };
     /**
      * An iPad's panel is larger than a phone's screen shows well: two fingers make it larger
@@ -146,6 +147,8 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     private final Object lock = new Object();
     private Bitmap frame;              // guarded by lock
+    private Bitmap previousFrame;      // guarded by lock: the picture before frame, for generated blends
+    private final FrameGenerator frameGenerator = new FrameGenerator();  // guarded by lock
     private final Matrix frameMatrix = new Matrix();
     private boolean portraitLocked;   // UI thread
     private int quarterTurns;          // guarded by lock: 0=portrait, 1=90deg CCW, 2=180deg, 3=90deg CW
@@ -211,6 +214,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         updateControls();
     };
     private final Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final Paint blendPaint = new Paint(Paint.FILTER_BITMAP_FLAG);  // guarded by drawLock
     private Bitmap cursorBitmap;  // guarded by lock (CPU fallback)
     private byte[] cursorRgba;    // guarded by lock
     private int cursorImgW, cursorImgH;  // guarded by lock
@@ -277,6 +281,33 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         draw();
         keepMoving();
     };
+    private boolean fakeTicking;       // main thread: a generated-frame callback is pending
+    private final AtomicBoolean fakeTickRequested = new AtomicBoolean();
+    private final Runnable fakeTickStart = () -> {
+        fakeTickRequested.set(false);
+        startFakeTick();
+    };
+    private final Choreographer.FrameCallback fakeTick = nanos -> {
+        fakeTicking = false;
+        boolean layerOnScreen = DisplayLink.onScreen(this);
+        boolean drawNow = false, more = false;
+        synchronized (lock) {
+            if (!frameGenerator.blending()) return;
+            if (layerOnScreen || failed || !panelOn || frame == null
+                    || shown(SystemClock.uptimeMillis()) <= 0f) {
+                frameGenerator.reset();
+                return;
+            }
+            if (frameGenerator.due(nanos)) {
+                drawNow = true;
+                more = frameGenerator.advance(nanos);
+            } else {
+                more = true;
+            }
+        }
+        if (drawNow) draw(true);
+        if (more) startFakeTick();
+    };
 
     PanelView(Context context) {
         super(context);
@@ -310,6 +341,10 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         if (phoneDisplayPrefs != null) {
             phoneDisplayPrefs.registerOnSharedPreferenceChangeListener(phoneDisplayChanged);
             refreshPixelPerfect(phoneDisplayPrefs);
+            synchronized (lock) {
+                frameGenerator.setMaxFps(FrameGenerator.clampFps(
+                        phoneDisplayPrefs.getInt(PhoneDisplay.FAKE_FPS, 0)));
+            }
         }
         if (macTouchPrefs != null) {
             macTouchPrefs.registerOnSharedPreferenceChangeListener(macTouchChanged);
@@ -322,6 +357,8 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     @Override
     protected void onDetachedFromWindow() {
+        stopFakeTicking();
+        synchronized (lock) { clearFramesLocked(); }
         if (phoneDisplayPrefs != null) {
             phoneDisplayPrefs.unregisterOnSharedPreferenceChangeListener(phoneDisplayChanged);
         }
@@ -342,6 +379,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         status = line;
         statusDetail = detail;
         failed = true;  // the layer stays the guest's: failed hides it in draw and placeLayer
+        synchronized (lock) { clearFramesLocked(); }
         draw();
     }
 
@@ -352,6 +390,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         failed = false;
         status = "";
         statusDetail = "";
+        synchronized (lock) { clearFramesLocked(); }
         draw();
     }
 
@@ -563,6 +602,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
         endFling();
+        stopFakeTicking();
         if (ticking) {
             ticking = false;
             Choreographer.getInstance().removeFrameCallback(tick);
@@ -573,6 +613,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                 surfaceReady = false;
                 surfaceCleared = false;
                 trackpadDrawn = false;
+                clearFramesLocked();
                 hasExternal = externalHolder != null;
             }
             if (!hasExternal) DisplayLink.surface(this, null);
@@ -633,6 +674,20 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         cancelTouches();
         pixelPerfect = enabled;
         syncRotation();
+    }
+
+    private void refreshFakeFps(SharedPreferences prefs) {
+        synchronized (lock) {
+            frameGenerator.setMaxFps(FrameGenerator.clampFps(prefs.getInt(PhoneDisplay.FAKE_FPS, 0)));
+        }
+        draw();
+    }
+
+    /** Drops the CPU fallback pictures and stops generated blending. Holds lock. */
+    private void clearFramesLocked() {
+        frame = null;
+        previousFrame = null;
+        frameGenerator.reset();
     }
 
     /** The panel's rectangle, centered in the view. */
@@ -849,16 +904,18 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         DisplayLink.panel(this, l, t, w, h, q, panelOn);
     }
 
-    private void draw() {
+    private void draw() { draw(false); }
+
+    private void draw(boolean generated) {
         long drawStart = System.nanoTime();
         try {
-            drawInLock(drawStart);
+            drawInLock(drawStart, generated);
         } finally {
             PerfLog.addDrawTotal(System.nanoTime() - drawStart);
         }
     }
 
-    private void drawInLock(long drawStart) {
+    private void drawInLock(long drawStart, boolean generated) {
         synchronized (drawLock) {  // the link's thread, the main one and a boot's all draw
             PerfLog.addDrawWait(System.nanoTime() - drawStart);
             float alpha;
@@ -870,7 +927,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             synchronized (lock) {
                 target = externalHolder != null ? externalHolder : (surfaceReady ? getHolder() : null);
                 if (target == null) return;
-                if (layerOnScreen) frame = null;
+                if (layerOnScreen) clearFramesLocked();
                 showTrackpad = externalHolder != null && surfaceReady;
                 byFrame = frame == null;  // the link's pictures, not the GPU's, are the panel here
             }
@@ -910,6 +967,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                 }
                 if (c != null) {
                     long renderStart = System.nanoTime();
+                    boolean frameDrawn = false;
                     try {
                         synchronized (lock) {
                             c.drawColor(Color.BLACK);
@@ -927,18 +985,16 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                                 // the GPU's layer is over it and fades in instead (placeLayer), the animation
                                 // whole under it.
                                 if (frame != null && panelOn && shown > 0) {
-                                    if (quarterTurns == 0) {
-                                        c.drawBitmap(frame, null, screen, bitmapPaint);
+                                    if (frameGenerator.blending() && previousFrame != null
+                                            && previousFrame.getWidth() == frame.getWidth()
+                                            && previousFrame.getHeight() == frame.getHeight()) {
+                                        drawFrameBitmap(c, previousFrame, bitmapPaint);
+                                        blendPaint.setAlpha(Math.round(255f * frameGenerator.alpha(System.nanoTime())));
+                                        drawFrameBitmap(c, frame, blendPaint);
                                     } else {
-                                        frameMatrix.reset();
-                                        frameMatrix.postTranslate(-frame.getWidth() / 2f, -frame.getHeight() / 2f);
-                                        frameMatrix.postRotate(quarterTurns == 1 ? 270f : (quarterTurns == 2 ? 180f : 90f));
-                                        float rw = (quarterTurns & 1) != 0 ? frame.getHeight() : frame.getWidth();
-                                        float rh = (quarterTurns & 1) != 0 ? frame.getWidth() : frame.getHeight();
-                                        frameMatrix.postScale(screen.width() / rw, screen.height() / rh);
-                                        frameMatrix.postTranslate(screen.centerX(), screen.centerY());
-                                        c.drawBitmap(frame, frameMatrix, bitmapPaint);
+                                        drawFrameBitmap(c, frame, bitmapPaint);
                                     }
+                                    frameDrawn = true;
                                 }
                                 if (frame != null && panelOn && shown > 0 && canPose() && cursorVisible && cursorBitmap != null
                                         && cursorPanelW > 0 && cursorPanelH > 0 && cursorW > 0 && cursorH > 0) {
@@ -962,6 +1018,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                             c.restore();
                             surfaceCleared = !failed && frame == null && splashStart == 0;
                         }
+                        if (generated && frameDrawn) PerfLog.addGenerated();
                     } finally {
                         PerfLog.addDrawRender(System.nanoTime() - renderStart);
                         long postStart = System.nanoTime();
@@ -987,6 +1044,22 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             DisplayLink.alpha(this, failed ? 0 : alpha);
             refreshControls();
         }
+    }
+
+    /** Draws one of the link's pictures over the panel rectangle. Holds lock. */
+    private void drawFrameBitmap(Canvas c, Bitmap bmp, Paint paint) {
+        if (quarterTurns == 0) {
+            c.drawBitmap(bmp, null, screen, paint);
+            return;
+        }
+        frameMatrix.reset();
+        frameMatrix.postTranslate(-bmp.getWidth() / 2f, -bmp.getHeight() / 2f);
+        frameMatrix.postRotate(quarterTurns == 1 ? 270f : (quarterTurns == 2 ? 180f : 90f));
+        float rw = (quarterTurns & 1) != 0 ? bmp.getHeight() : bmp.getWidth();
+        float rh = (quarterTurns & 1) != 0 ? bmp.getWidth() : bmp.getHeight();
+        frameMatrix.postScale(screen.width() / rw, screen.height() / rh);
+        frameMatrix.postTranslate(screen.centerX(), screen.centerY());
+        c.drawBitmap(bmp, frameMatrix, paint);
     }
 
     private boolean drawTrackpad() {
@@ -1179,9 +1252,41 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         synchronized (lock) {
             if (link != null) link.releaseFrameBuffer();
             hadFrame = frame != null;
-            frame = null;
+            clearFramesLocked();
         }
         if (hadFrame) draw();
+    }
+
+    /** Asks the main thread to start the generated-frame ticker (any thread). */
+    private void queueFakeTick() {
+        if (fakeTickRequested.compareAndSet(false, true)) post(fakeTickStart);
+    }
+
+    /** Main thread: keeps a frame callback pending while a generated blend needs draws. */
+    private void startFakeTick() {
+        if (fakeTicking) return;
+        boolean layerOnScreen = DisplayLink.onScreen(this);
+        synchronized (lock) {
+            if (!frameGenerator.blending()) return;
+            boolean active = !layerOnScreen && !failed && panelOn && frame != null
+                    && shown(SystemClock.uptimeMillis()) > 0f;
+            if (!active) {
+                frameGenerator.reset();
+                return;
+            }
+        }
+        fakeTicking = true;
+        Choreographer.getInstance().postFrameCallback(fakeTick);
+    }
+
+    /** Main thread: cancels any queued generated-frame callback. */
+    private void stopFakeTicking() {
+        removeCallbacks(fakeTickStart);
+        fakeTickRequested.set(false);
+        if (fakeTicking) {
+            fakeTicking = false;
+            Choreographer.getInstance().removeFrameCallback(fakeTick);
+        }
     }
 
     /** Keeps the picture moving while the animation tells its story or fades, or may soon start. */
@@ -1289,7 +1394,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             boolean hadFrame;
             synchronized (lock) {
                 hadFrame = frame != null;
-                frame = null;
+                clearFramesLocked();
                 ++linkFrames;
             }
             if (hadFrame) draw();
@@ -1297,14 +1402,27 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         }
         boolean resized = false;
         long copyNanos;
+        boolean blending;
         synchronized (lock) {
+            boolean hasPrevious;
             if (frame == null || frame.getWidth() != width || frame.getHeight() != height) {
+                clearFramesLocked();
                 frame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
                 resized = true;
+                hasPrevious = false;
+            } else {
+                Bitmap spare = previousFrame;
+                previousFrame = frame;
+                frame = spare != null && spare.getWidth() == width && spare.getHeight() == height
+                        ? spare : Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+                hasPrevious = true;
             }
             long copyStart = System.nanoTime();
             frame.copyPixelsFromBuffer(pixels);
-            copyNanos = System.nanoTime() - copyStart;
+            long done = System.nanoTime();
+            copyNanos = done - copyStart;
+            frameGenerator.onRealFrame(done, hasPrevious);
+            blending = frameGenerator.blending();
             ++linkFrames;
         }
         PerfLog.addCopy(copyNanos);
@@ -1316,6 +1434,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             }
             if (lw > 0 && lh > 0) layoutScreen(lw, lh);
         }
+        if (blending) queueFakeTick();
         draw();
         return true;
     }

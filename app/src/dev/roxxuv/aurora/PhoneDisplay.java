@@ -4,7 +4,7 @@ package dev.roxxuv.aurora;
 /** The phone's logical size and the pixels drawn per point, fixed for one boot. */
 final class PhoneDisplay {
     static final String PREFS = "phone-display", WIDTH = "points", SCALE = "scale";
-    static final String PIXEL_PERFECT = "pixel-perfect";
+    static final String PIXEL_PERFECT = "pixel-perfect", FAKE_FPS = "fake-fps";
     static final int AUTO = -1;
     static final int[] WIDTHS = {320, 346, 390, 406, 460, 520};
     private final int shortSide, longSide;

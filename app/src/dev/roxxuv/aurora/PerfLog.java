@@ -12,8 +12,9 @@ import java.util.Locale;
 /**
  * Per-second stage timings for the panel path on the app side: the link payload read, the
  * bitmap copy and the hardware-canvas draw (wait for the draw lock, canvas lock, drawing and
- * unlock). The once-a-second line written to perf.log and the compact PerformanceOverlay line
- * are meant to sit beside kernel/hostlink.cpp's panel-link line in ikernel.log.
+ * unlock), with how many of the draws were generated fake frames. The once-a-second line
+ * written to perf.log and the compact PerformanceOverlay line are meant to sit beside
+ * kernel/hostlink.cpp's panel-link line in ikernel.log.
  *
  * The app's reader and main threads feed it; a daemon thread drains the window once a second.
  */
@@ -37,13 +38,15 @@ final class PerfLog {
 
     static final class Snapshot {
         static final Snapshot EMPTY = new Snapshot(0, Stage.ZERO, Stage.ZERO, Stage.ZERO,
-                Stage.ZERO, Stage.ZERO, Stage.ZERO, Stage.ZERO);
+                Stage.ZERO, Stage.ZERO, Stage.ZERO, Stage.ZERO, 0);
 
         final long elapsedMs;
         final Stage read, copy, drawTotal, drawWait, drawLock, drawRender, drawPost;
+        /** Draws made by frame generation this window, also counted in {@link #drawTotal}. */
+        final long generated;
 
         Snapshot(long elapsedMs, Stage read, Stage copy, Stage drawTotal, Stage drawWait,
-                Stage drawLock, Stage drawRender, Stage drawPost) {
+                Stage drawLock, Stage drawRender, Stage drawPost, long generated) {
             this.elapsedMs = elapsedMs;
             this.read = read;
             this.copy = copy;
@@ -52,23 +55,25 @@ final class PerfLog {
             this.drawLock = drawLock;
             this.drawRender = drawRender;
             this.drawPost = drawPost;
+            this.generated = generated;
         }
 
         boolean hasActivity() {
-            return read.count > 0 || copy.count > 0 || drawTotal.count > 0;
+            return read.count > 0 || copy.count > 0 || drawTotal.count > 0 || generated > 0;
         }
 
         String overlayLine() {
             return "ms: Rd " + ms(read.avgNanos()) + " Cp " + ms(copy.avgNanos())
                     + " Dr " + ms(drawTotal.avgNanos()) + " | lk " + ms(drawLock.avgNanos())
-                    + " rn " + ms(drawRender.avgNanos()) + " pst " + ms(drawPost.avgNanos());
+                    + " rn " + ms(drawRender.avgNanos()) + " pst " + ms(drawPost.avgNanos())
+                    + " | fake " + generated;
         }
 
         String logLine(String timestamp) {
             long fpsTenths = elapsedMs > 0 ? (read.count * 10000L + elapsedMs / 2) / elapsedMs : 0;
             return timestamp + "  perf " + elapsedMs + " ms: frames " + read.count
                     + " (" + (fpsTenths / 10) + "." + (fpsTenths % 10) + " fps) draws "
-                    + drawTotal.count
+                    + drawTotal.count + " (" + generated + " fake)"
                     + " | read avg " + ms(read.avgNanos()) + " max " + ms(read.maxNanos)
                     + " ms; copy avg " + ms(copy.avgNanos()) + " max " + ms(copy.maxNanos)
                     + " ms; draw avg " + ms(drawTotal.avgNanos()) + " max " + ms(drawTotal.maxNanos)
@@ -102,6 +107,7 @@ final class PerfLog {
     private static final Counter drawTotal = new Counter(), drawWait = new Counter();
     private static final Counter drawLock = new Counter(), drawRender = new Counter();
     private static final Counter drawPost = new Counter();
+    private static long generated;
     private static long windowStart = System.nanoTime();
     private static volatile Snapshot latest = Snapshot.EMPTY;
     private static boolean started;
@@ -123,6 +129,9 @@ final class PerfLog {
 
     static void addDrawPost(long nanos) { synchronized (LOCK) { drawPost.add(nanos); } }
 
+    /** One draw made by frame generation (the draw's own timings go through the draw counters too). */
+    static void addGenerated() { synchronized (LOCK) { generated++; } }
+
     static Snapshot latest() { return latest; }
 
     /** The window's totals since the previous drain; internal, also used by PerfLogTest. */
@@ -131,11 +140,13 @@ final class PerfLog {
             long now = System.nanoTime();
             long elapsedNs = Math.max(0L, now - windowStart);
             long elapsedMs = elapsedNs / 1_000_000L;
+            long generatedCount = generated;
+            generated = 0;
             Snapshot s = new Snapshot(elapsedMs, read.take(), copy.take(), drawTotal.take(),
-                    drawWait.take(), drawLock.take(), drawRender.take(), drawPost.take());
+                    drawWait.take(), drawLock.take(), drawRender.take(), drawPost.take(), generatedCount);
             if (elapsedMs == 0 && s.hasActivity()) {
                 s = new Snapshot(1, s.read, s.copy, s.drawTotal, s.drawWait, s.drawLock,
-                        s.drawRender, s.drawPost);
+                        s.drawRender, s.drawPost, s.generated);
             }
             if (s.hasActivity()) latest = s;
             windowStart = now;
@@ -152,6 +163,7 @@ final class PerfLog {
             drawLock.take();
             drawRender.take();
             drawPost.take();
+            generated = 0;
             windowStart = System.nanoTime();
             latest = Snapshot.EMPTY;
         }

@@ -12,4 +12,9 @@
     <string name="phone_quality_auto">자동 · 부팅 시 Android 배터리 절약 모드이면 2×, 아니면 3×</string>
     <string name="phone_pixel_perfect">픽셀 퍼펙트 디스플레이</string>
     <string name="phone_pixel_perfect_detail">화면에 맞으면 iPhone 화면을 1:1 배율로 가운데에 두고 검은 여백을 채웁니다. 창이 작으면 화면에 맞게 축소합니다.</string>
+    <string name="phone_fake_fps">프레임 생성</string>
+    <string name="phone_fake_fps_detail">즉시 적용되며 렌더링된 화면 사이를 교차 페이드합니다.</string>
+    <string name="phone_fake_fps_off">끔</string>
+    <string name="phone_fake_fps_value">최대 %1$d fps</string>
+    <string name="phone_fake_fps_help">앱에 전달되는 화면 사이에 가짜 프레임을 추가합니다. 새 화면은 즉시 전환되는 대신 이전 CPU 렌더링 화면에서 교차 페이드되어 표시되며, 선택한 속도(최대 30 fps)까지 적용됩니다. 즉시 적용되며 다음 부팅을 기다리지 않습니다. 가짜 프레임은 새 세부 정보를 만들거나 iOS 업데이트를 빠르게 하지 않으며, 새 화면마다 최대 250 ms의 시각적 전환을 추가할 수 있고 GPU 레이어에는 영향을 주지 않습니다.</string>
 </resources>

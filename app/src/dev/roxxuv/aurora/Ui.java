@@ -21,6 +21,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 
@@ -179,19 +180,75 @@ final class Ui {
             // 说明按钮和主操作并排，查看说明时不会触发设置变更或日志收集。
             LinearLayout actions = new LinearLayout(a);
             actions.addView(r, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-            ImageButton info = new ImageButton(a);
-            info.setBackground(ripple());
-            info.setImageResource(android.R.drawable.ic_menu_info_details);
-            info.setScaleType(ImageButton.ScaleType.CENTER);
-            info.setColorFilter(accent);
-            info.setContentDescription(a.getString(R.string.settings_help_button, label));
-            info.setTooltipText(info.getContentDescription());
-            info.setOnClickListener(v -> Dialogs.builder(a)
-                    .setTitle(label).setMessage(help).setPositiveButton(android.R.string.ok, null).show());
-            actions.addView(info, new LinearLayout.LayoutParams(dp(48), LinearLayout.LayoutParams.MATCH_PARENT));
+            actions.addView(helpButton(label, help),
+                    new LinearLayout.LayoutParams(dp(48), LinearLayout.LayoutParams.MATCH_PARENT));
             group.addView(actions);
         }
         return d;
+    }
+
+    private ImageButton helpButton(String label, int help) {
+        ImageButton info = new ImageButton(a);
+        info.setBackground(ripple());
+        info.setImageResource(android.R.drawable.ic_menu_info_details);
+        info.setScaleType(ImageButton.ScaleType.CENTER);
+        info.setColorFilter(accent);
+        info.setContentDescription(a.getString(R.string.settings_help_button, label));
+        info.setTooltipText(info.getContentDescription());
+        info.setOnClickListener(v -> Dialogs.builder(a)
+                .setTitle(label).setMessage(help).setPositiveButton(android.R.string.ok, null).show());
+        return info;
+    }
+
+    /** Formats the value shown at the end of a slider row. */
+    interface SliderLabel {
+        CharSequence text(int value);
+    }
+
+    interface SliderChange {
+        void changed(int value);
+    }
+
+    /**
+     * A slider row of a card: its label, the live value beside it, an optional help message,
+     * and a SeekBar underneath. {@code changed} sees each movement the user makes.
+     */
+    SeekBar sliderRow(LinearLayout group, String label, String detail, int help,
+                      int max, int progress, SliderLabel valueLabel, SliderChange changed) {
+        separator(group);
+        TextView shown = new TextView(a);
+        shown.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        shown.setTextColor(accent);
+        shown.setText(valueLabel.text(progress));
+        LinearLayout header = createRow(label, detail, shown, dp(12), help != 0 ? dp(8) : dp(16), null);
+        if (help != 0) {
+            LinearLayout actions = new LinearLayout(a);
+            actions.addView(header, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+            actions.addView(helpButton(label, help),
+                    new LinearLayout.LayoutParams(dp(48), LinearLayout.LayoutParams.MATCH_PARENT));
+            group.addView(actions);
+        } else {
+            group.addView(header);
+        }
+        SeekBar bar = new SeekBar(a);
+        bar.setMax(max);
+        bar.setProgress(progress);
+        bar.setProgressTintList(ColorStateList.valueOf(accent));
+        bar.setProgressBackgroundTintList(ColorStateList.valueOf(line));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = lp.rightMargin = dp(16);
+        lp.bottomMargin = dp(12);
+        group.addView(bar, lp);
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seek, int value, boolean fromUser) {
+                shown.setText(valueLabel.text(value));
+                if (fromUser && changed != null) changed.changed(value);
+            }
+            @Override public void onStartTrackingTouch(SeekBar seek) { }
+            @Override public void onStopTrackingTouch(SeekBar seek) { }
+        });
+        return bar;
     }
 
     /**

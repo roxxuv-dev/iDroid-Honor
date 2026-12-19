@@ -374,6 +374,12 @@ public final class SettingsActivity extends Activity {
                     v -> chooseDisplay(prefs, display, true));
             row(screen, getString(R.string.phone_quality), qualityLabel(display),
                     v -> chooseDisplay(prefs, display, false));
+            ui.sliderRow(screen, getString(R.string.phone_fake_fps),
+                    getString(R.string.phone_fake_fps_detail), R.string.phone_fake_fps_help,
+                    FrameGenerator.MAX_FPS, FrameGenerator.clampFps(prefs.getInt(PhoneDisplay.FAKE_FPS, 0)),
+                    value -> value == 0 ? getString(R.string.phone_fake_fps_off)
+                            : getString(R.string.phone_fake_fps_value, value),
+                    value -> prefs.edit().putInt(PhoneDisplay.FAKE_FPS, value).apply());
             // The default is worth knowing only while these still are; a choice just made says what it takes.
             ui.footer(screen, hint != null ? hint : getString(R.string.phone_display_next_boot));
             ui.switchRow(group(null), getString(R.string.phone_pixel_perfect),

@@ -11,4 +11,9 @@
     <string name="phone_points">%1$d pt wide · fewer points enlarge the interface</string>
     <string name="phone_next_boot">Saved. Force stop iDroid in Android app settings and reopen it to apply. Default is 390 pt at 3×.</string>
     <string name="phone_quality_auto">Auto · 2× with Android Battery Saver at boot, otherwise 3×</string>
+    <string name="phone_fake_fps">Frame generation</string>
+    <string name="phone_fake_fps_detail">Applies immediately; cross-fades between rendered pictures.</string>
+    <string name="phone_fake_fps_off">Off</string>
+    <string name="phone_fake_fps_value">Up to %1$d fps</string>
+    <string name="phone_fake_fps_help">Adds fake frames between the pictures delivered to the app: each new picture cross-fades from the previous CPU-rendered one instead of switching at once, up to the chosen rate (maximum 30 fps). Applies immediately, not at the next boot. Fake frames do not create new detail or make iOS update faster, can add up to 250 ms of visual transition for each new picture, and do not affect the GPU layer.</string>
 </resources>
