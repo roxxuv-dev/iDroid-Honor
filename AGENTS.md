@@ -60,9 +60,9 @@ emulation:
   `scripts/gpu-sources.sh save` to export the patches and update `series`
   ([gpu/README.md](gpu/README.md), "The patches"). Never commit anything under `work/` or
   `build/`.
-- **Android app execution model.** `app/` (`dev.idroid.panel`) is plain Java with no Gradle
+- **Android app execution model.** `app/` (`dev.roxxuv.aurora`) is plain Java with no Gradle
   (`scripts/build-apk.sh`). The app itself can only execute binaries packaged as native
-  libraries (`lib/arm64/lib*.so`); however, `adb shell run-as dev.idroid.panel` can execute
+  libraries (`lib/arm64/lib*.so`); however, `adb shell run-as dev.roxxuv.aurora` can execute
   binaries placed in `files/dev/` for fast iteration without rebuilding the APK.
 
 ## Repository map
@@ -70,7 +70,7 @@ emulation:
 | Path | Role |
 | --- | --- |
 | `kernel/` | `ikernel` (C++20 static arm64 binary): traps, BSD, Mach/IPC/MIG, VM, IOKit, IOSurface, host links; `kernel/gen/` holds generated tables |
-| `app/` | Android app (`dev.idroid.panel`, plain Java + JNI, no Gradle): setup guide, boot, screen/display relay, touch, audio, IPA installer |
+| `app/` | Android app (`dev.roxxuv.aurora`, plain Java + JNI, no Gradle): setup guide, boot, screen/display relay, touch, audio, IPA installer |
 | `gpu/` | Hardware rendering: `gpu-host`, patches to `reims-vgpu`/`metal2vulkan`, iOS Metal bundle compat stubs, device records, GPU tests & perf scripts |
 | `guest/` | iDroid code running inside iOS (arm64e, iOS SDK): speaker audio and haptics plugin (`guest/audio/`), Camera2 capture provider (`guest/camera/`), clipboard helper (`guest/clipboard/`), IPv4 DNS bridge (`guest/dns/`), IPA installer daemon (`guest/installer/`), location daemon (`guest/location/`), Maps widget snapshot adapter (`guest/maps/`), Core Motion from host sensors (`guest/panel/`), IPA share sheet and Android Files provider (`guest/share/`) |
 | `tools/fwprep/` | Firmware preparation tool (Go + cgo LZFSE), built for both Android and host |
@@ -87,7 +87,7 @@ emulation:
 
 Target selection: `ANDROID_SERIAL` selects the device (default `emulator-5554`).
 `IDROID_TARGET` selects where iOS lives (`shell` = `/data/local/tmp/idroid`, default;
-`app` = app data dir via `run-as dev.idroid.panel` — runs tests in `files/dev/` beside a
+`app` = app data dir via `run-as dev.roxxuv.aurora` — runs tests in `files/dev/` beside a
 running app without killing it or rebuilding the APK; `local` = no device, this arm64 Linux
 machine with the firmware in `work/local/root`, for `run.sh`/`test-guest.sh`/`test-host.sh`).
 
