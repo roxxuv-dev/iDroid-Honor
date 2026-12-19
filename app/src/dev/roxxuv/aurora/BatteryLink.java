@@ -128,7 +128,7 @@ final class BatteryLink {
         try {
             if (on) f.createNewFile(); else f.delete();
         } catch (java.io.IOException e) {
-            android.util.Log.w("iDroid", "cannot keep the watch's charger setting", e);
+            android.util.Log.w("Aurora", "cannot keep the watch's charger setting", e);
         }
         synchronized (BatteryLink.class) {
             if (instance != null) instance.refreshBattery();

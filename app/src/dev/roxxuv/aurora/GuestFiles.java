@@ -27,7 +27,7 @@ import java.util.zip.ZipFile;
  * The app also installs the managed preference for an 8-bit framebuffer.
  */
 final class GuestFiles {
-    private static final String TAG = "iDroid";
+    private static final String TAG = "Aurora";
     private static final long APP_CRYPTEX_BOOT_WAIT_MS = 8_000L;
     private static final long APP_CRYPTEX_BG_DEADLINE_NS = 120_000_000_000L;
     private static final long APP_CRYPTEX_MIN_FREE_BYTES = 64L << 20;

@@ -43,7 +43,7 @@ import java.util.Set;
  * Files roots change (IosFiles.rootsChanged).
  */
 final class SendToAndroid {
-    private static final String TAG = "iDroid";
+    private static final String TAG = "Aurora";
     static final String FOLDER = "Send to Android";
     private static final long PERIOD_MS = 3000;
     private static final String CHANNEL = "ios-files";

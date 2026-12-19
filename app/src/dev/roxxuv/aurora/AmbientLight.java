@@ -17,7 +17,7 @@ import android.util.Log;
  * names (Xiaomi's front one), and is daylight's otherwise, which True Tone leaves as it is.
  */
 final class AmbientLight implements SensorEventListener {
-    private static final String TAG = "iDroidLight";
+    private static final String TAG = "AuroraLight";
     private static final int FASTEST_US = 50_000;
     private static final float DAYLIGHT_K = 6504;
     // Colour sensors by their vendor's type names, the first the phone has. Xiaomi's stream

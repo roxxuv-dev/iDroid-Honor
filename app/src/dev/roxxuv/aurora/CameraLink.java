@@ -130,7 +130,7 @@ final class CameraLink implements Closeable {
                 }
                 new Thread(() -> handleClient(peer), "camera-peer").start();
             } catch (IOException e) {
-                if (!closed) Log.w("iDroidCamera", "Capture listener closed", e);
+                if (!closed) Log.w("AuroraCamera", "Capture listener closed", e);
             }
         }
     }
@@ -171,7 +171,7 @@ final class CameraLink implements Closeable {
             while (socket.getInputStream().read() == 1)
                 handler.post(() -> captureStill(active));
         } catch (IOException e) {
-            if (!closed) Log.w("iDroidCamera", "Capture connection closed", e);
+            if (!closed) Log.w("AuroraCamera", "Capture connection closed", e);
         } finally {
             if (client != null) {
                 Client finishing = client;
@@ -180,7 +180,7 @@ final class CameraLink implements Closeable {
                     wasCurrent = (current == finishing);
                     if (wasCurrent) current = null;
                 }
-                if (wasCurrent) Log.i("iDroidCamera", "stream ended" + (paused ? " while away" : ""));
+                if (wasCurrent) Log.i("AuroraCamera", "stream ended" + (paused ? " while away" : ""));
                 if (wasCurrent) handler.post(() -> releaseCameraIf(finishing));
             }
         }
@@ -249,12 +249,12 @@ final class CameraLink implements Closeable {
                         if (opened != generation) { device.close(); return; }
                         if (camera == device) releaseCamera();
                         else device.close();
-                        Log.w("iDroidCamera", "Android took the camera away");
+                        Log.w("AuroraCamera", "Android took the camera away");
                         lose();  // the guest stays: iOS does not reconnect a cut stream
                     }
                     @Override public void onError(CameraDevice device, int error) {
                         if (opened != generation) { device.close(); return; }
-                        Log.w("iDroidCamera", "Camera error " + error);
+                        Log.w("AuroraCamera", "Camera error " + error);
                         if (camera == device) releaseCamera();
                         else device.close();
                         if (error == ERROR_CAMERA_DEVICE || error == ERROR_CAMERA_SERVICE) errors++;
@@ -264,7 +264,7 @@ final class CameraLink implements Closeable {
                 return;
             }
         } catch (CameraAccessException | SecurityException e) {
-            Log.w("iDroidCamera", "Cannot open requested camera", e);
+            Log.w("AuroraCamera", "Cannot open requested camera", e);
             if (e instanceof CameraAccessException) {  // in use elsewhere, for now
                 lose();
                 return;
@@ -540,7 +540,7 @@ final class CameraLink implements Closeable {
             try { configureSession(client); }
             catch (IllegalArgumentException e) { retryPreviewOnly(client); }
         } catch (IOException | CameraAccessException | IllegalStateException | IllegalArgumentException e) {
-            Log.w("iDroidCamera", "Preview configuration failed", e);
+            Log.w("AuroraCamera", "Preview configuration failed", e);
             // The camera went while it was being set up, or the guest's end failed.
             if (e instanceof CameraAccessException || e instanceof IllegalStateException) lose();
             else disconnect(client.socket);
@@ -572,7 +572,7 @@ final class CameraLink implements Closeable {
                         client.sentPreview = new Size(reader.getWidth(), reader.getHeight());
                         client.sentStill = new Size(still.getWidth(), still.getHeight());
                     }
-                    Log.i("iDroidCamera", "Camera2 " + camera.getId() + " preview " + reader.getWidth() + "x" +
+                    Log.i("AuroraCamera", "Camera2 " + camera.getId() + " preview " + reader.getWidth() + "x" +
                           reader.getHeight() + " still " + still.getWidth() + "x" + still.getHeight() + " copy rotation " + copyRotation
                           + (zoomRatio == null ? "" : " zoom " + zoomRatio));
                     configured.setRepeatingRequest(preview, null, handler);
@@ -737,7 +737,7 @@ final class CameraLink implements Closeable {
      *  iOS does not reconnect a stream that is cut, and its preview stayed frozen. */
     void pause() {
         paused = true;
-        Log.i("iDroidCamera", "paused, " + (current != null ? "iOS connected" : "no stream"));
+        Log.i("AuroraCamera", "paused, " + (current != null ? "iOS connected" : "no stream"));
         releaseNow();
     }
 
@@ -747,7 +747,7 @@ final class CameraLink implements Closeable {
         lost = false;
         retries = errors = 0;
         Client client = current;
-        Log.i("iDroidCamera", "resumed, " + (client != null ? "iOS connected" : "no stream"));
+        Log.i("AuroraCamera", "resumed, " + (client != null ? "iOS connected" : "no stream"));
         if (client != null) startWhenAllowed(client);
     }
 

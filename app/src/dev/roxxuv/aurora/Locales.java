@@ -23,7 +23,7 @@ import java.util.Locale;
  * changes. Without it iOS runs on UTC, in US English.
  */
 final class Locales {
-    private static final String TAG = "iDroid";
+    private static final String TAG = "Aurora";
 
     private Locales() { }
 

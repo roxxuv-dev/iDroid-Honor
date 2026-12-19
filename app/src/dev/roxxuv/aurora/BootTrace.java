@@ -15,7 +15,7 @@ final class BootTrace {
                 + "  " + message + "\n";
         try (FileWriter w = new FileWriter(new File(home, "aurora-boot.log"), true)) {
             w.write(line);
-        } catch (IOException e) { Log.w("iDroid", "cannot write boot trace", e); }
-        Log.i("iDroidBoot", message);
+        } catch (IOException e) { Log.w("Aurora", "cannot write boot trace", e); }
+        Log.i("AuroraBoot", message);
     }
 }

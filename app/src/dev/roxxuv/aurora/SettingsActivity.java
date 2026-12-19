@@ -2214,7 +2214,7 @@ public final class SettingsActivity extends Activity {
                         try {
                             moved = Installer.between(() -> Kernel.deleteSystem(app, d));
                         } catch (Exception e) {
-                            android.util.Log.e("iDroid", "cannot delete the system of " + d.name, e);
+                            android.util.Log.e("Aurora", "cannot delete the system of " + d.name, e);
                             moved = false;
                         }
                         final boolean all = moved;
@@ -3229,7 +3229,7 @@ public final class SettingsActivity extends Activity {
     /** This device and app, as a Markdown list: the logs' device.txt. */
     static String device(android.content.Context c) {
         StringBuilder s = new StringBuilder();
-        s.append("- iDroid: ").append(UpdateCheck.currentVersion(c)).append('\n');
+        s.append("- Aurora: ").append(UpdateCheck.currentVersion(c)).append('\n');
         s.append("- Device: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
                 .append(" (").append(Build.DEVICE).append(")\n");
         if (Build.VERSION.SDK_INT >= 31) s.append("- SoC: ").append(Build.SOC_MANUFACTURER).append(' ').append(Build.SOC_MODEL).append('\n');

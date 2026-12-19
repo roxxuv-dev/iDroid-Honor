@@ -893,7 +893,7 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT < 31 || !resumed || panel == null || watch || !hasPip(this)
                 || isFinishing() || isDestroyed() || isInPictureInPictureMode()) return;
         try { setPictureInPictureParams(pipParams()); }
-        catch (IllegalStateException | IllegalArgumentException e) { android.util.Log.w("iDroid", "PiP unavailable", e); }
+        catch (IllegalStateException | IllegalArgumentException e) { android.util.Log.w("Aurora", "PiP unavailable", e); }
     }
 
     @android.annotation.TargetApi(29)
@@ -910,13 +910,13 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 31 || panel == null || watch || isFinishing()
                 || isInPictureInPictureMode() || !hasPip(this) || !wantsPip()) return;
         try { enterPictureInPictureMode(pipParams()); }
-        catch (IllegalStateException | IllegalArgumentException e) { android.util.Log.w("iDroid", "PiP unavailable", e); }
+        catch (IllegalStateException | IllegalArgumentException e) { android.util.Log.w("Aurora", "PiP unavailable", e); }
     }
 
     private void openCameraLink() {
         if (camera != null) { camera.resume(); return; }
         try { camera = new CameraLink(this); }
-        catch (java.io.IOException e) { android.util.Log.w("iDroidCamera", "Cannot serve camera", e); }
+        catch (java.io.IOException e) { android.util.Log.w("AuroraCamera", "Cannot serve camera", e); }
     }
 
     /** The window's orientation from what the orientation lock is now (any thread). */

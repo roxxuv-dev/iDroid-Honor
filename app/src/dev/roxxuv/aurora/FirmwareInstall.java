@@ -26,7 +26,7 @@ import java.io.InputStreamReader;
  * that stops part way starts over. Run by DownloadService after the download.
  */
 final class FirmwareInstall {
-    private static final String TAG = "iDroid";
+    private static final String TAG = "Aurora";
 
     /**
      * The steps fwprep reports, with their weight in the whole (bytes it writes, or the

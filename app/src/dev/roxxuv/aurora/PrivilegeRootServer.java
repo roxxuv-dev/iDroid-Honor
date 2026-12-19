@@ -35,7 +35,7 @@ import java.util.List;
  */
 @SuppressLint({"PrivateApi", "NewApi", "SoonBlockedPrivateApi", "BlockedPrivateApi", "DiscouragedPrivateApi"})
 public final class PrivilegeRootServer extends Binder {
-    private static final String TAG = "iDroidPriv";
+    private static final String TAG = "AuroraPriv";
     static final String DESCRIPTOR = "dev.roxxuv.aurora.IPrivilegeRootServer";
 
     static final int CODE_PING = IBinder.FIRST_CALL_TRANSACTION;                 // 1

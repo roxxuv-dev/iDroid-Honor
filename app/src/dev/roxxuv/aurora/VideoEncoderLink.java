@@ -21,7 +21,7 @@ import java.util.concurrent.Semaphore;
 
 /** Camera socket mode 8. One NV12 frame in, one AVC access unit out, all integers big-endian. */
 final class VideoEncoderLink {
-    private static final String TAG = "iDroidEncoder";
+    private static final String TAG = "AuroraEncoder";
     private static final String MIME = MediaFormat.MIMETYPE_VIDEO_AVC;
     private static final int NV12 = MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar;
     private final MediaCodec codec;

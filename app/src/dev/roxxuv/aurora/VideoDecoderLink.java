@@ -34,7 +34,7 @@ import java.util.HashSet;
 
 /** Hardware video sessions on an app-private socket. */
 final class VideoDecoderLink implements Closeable {
-    private static final String TAG = "iDroidVideo";
+    private static final String TAG = "AuroraVideo";
     private static final int EOS = MediaCodec.BUFFER_FLAG_END_OF_STREAM;
     private static final int PAUSE_MS = 5 * 60 * 1000;
     private final File path;

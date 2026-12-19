@@ -24,7 +24,7 @@ import java.nio.charset.StandardCharsets;
  * published only after fwprep validates the iOS root. The official app's data is never opened.
  */
 final class FirmwareBackupImport {
-    private static final String TAG = "iDroid";
+    private static final String TAG = "Aurora";
     // Space for the compressed input archive as well as the expanded iOS root.
     static final long MIN_FREE_BYTES = 45_000_000_000L;
 

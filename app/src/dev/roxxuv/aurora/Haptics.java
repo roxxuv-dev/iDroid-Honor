@@ -18,7 +18,7 @@ import android.util.Log;
  */
 @SuppressWarnings("deprecation")  // the calls that every Android from 8 on has
 class Haptics implements HapticDetector.Sink {
-    static final String TAG = "iDroidHaptic";
+    static final String TAG = "AuroraHaptic";
     /** iOS's taps up to here are dull ones, above sharp: the middle of its 80 to 300 Hz. */
     private static final float SHARP_HZ = 180;
     private static final int[] TAP_EFFECTS = {

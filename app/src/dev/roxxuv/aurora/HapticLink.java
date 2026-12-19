@@ -29,7 +29,7 @@ import java.util.function.IntSupplier;
  * kernel/bsd.cpp) and sends a record each IO cycle: 16-bit samples, 48 kHz, one channel.
  */
 final class HapticLink implements Closeable {
-    private static final String TAG = "iDroidHaptic";
+    private static final String TAG = "AuroraHaptic";
     private static final int RATE = 48000;
     private static final int STOPPED_MS = 100;  // without a record: iOS stopped the actuator
     private static final int STARTED_MS = 3000;  // of the Home Screen: iOS has started

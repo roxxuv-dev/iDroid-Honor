@@ -30,7 +30,7 @@ import java.nio.ByteOrder;
  * acoustic output.
  */
 final class AudioLink {
-    private static final String TAG = "iDroidAudio";
+    private static final String TAG = "AuroraAudio";
     private static final int FORMAT = 0x55414449;  // 'IDAU'
     /** Silence after the last received PCM chunk before stopping the track to avoid underruns. */
     private static final int IDLE_MS = 50;

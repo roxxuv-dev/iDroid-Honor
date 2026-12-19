@@ -23,7 +23,7 @@ final class GuestShare {
         if (observer != null) return;
         File dir = store.shares;
         if (!dir.isDirectory() && !dir.mkdirs()) {
-            Log.e("iDroid", "Cannot create guest share directory");
+            Log.e("Aurora", "Cannot create guest share directory");
             return;
         }
         observer = new FileObserver(dir.getPath(), FileObserver.MOVED_TO) {

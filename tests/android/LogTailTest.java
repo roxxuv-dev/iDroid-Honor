@@ -76,11 +76,32 @@ public class LogTailTest {
         }
     }
 
+    private static void legacyPrefix() throws IOException {
+        File dir = Files.createTempDirectory("legacy-logs").toFile();
+        try {
+            File legacy = new File(dir, "idroid-logs-20261219-120000-123.zip");
+            Files.write(legacy.toPath(), new byte[]{1});
+            if (!legacy.setLastModified(System.currentTimeMillis() - 10_000)) throw new AssertionError("mtime");
+            File first = archive(dir, 1);
+            if (!first.getName().startsWith("aurora-logs-")) throw new AssertionError(first.getName());
+            File second = archive(dir, 2);
+            if (!second.getName().startsWith("aurora-logs-")) throw new AssertionError(second.getName());
+            if (legacy.exists()) throw new AssertionError("legacy archive left behind");
+            if (!first.isFile() || !second.isFile()) throw new AssertionError("archive rotation");
+        } finally {
+            for (File file : dir.listFiles()) file.delete();
+            dir.delete();
+        }
+    }
+
     private static void rotation() throws IOException {
         previousBoot();
+        legacyPrefix();
         File dir = Files.createTempDirectory("share").toFile();
         try {
             File first = archive(dir, 1);
+            if (!first.getName().startsWith("aurora-logs-"))
+                throw new AssertionError("archive name " + first.getName());
             try {
                 LogShare.archive(dir, out -> { throw new IOException("write failed"); });
                 throw new AssertionError("failure swallowed");

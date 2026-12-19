@@ -31,7 +31,7 @@ public final class BackgroundService extends Service {
         try {
             c.startForegroundService(new Intent(c, BackgroundService.class));
         } catch (RuntimeException e) {  // ForegroundServiceStartNotAllowedException, and the like
-            Log.w("iDroid", "cannot keep iOS running in the background", e);
+            Log.w("Aurora", "cannot keep iOS running in the background", e);
         }
     }
 

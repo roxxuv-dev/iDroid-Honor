@@ -30,7 +30,7 @@ final class OrientationLockSync {
         void onRequestedOrientationChanged();
     }
 
-    private static final String TAG = "iDroid";
+    private static final String TAG = "Aurora";
     /** iOS's lock, "0\n" or "1\n": idroid-installd writes it through /dev/idroid-orientation-lock. */
     private static final String FILE_NAME = "orientation-lock";
     /** Android's setting as iOS confirmed it for the running boot (OrientationLockSyncState.syncedAndroid). */

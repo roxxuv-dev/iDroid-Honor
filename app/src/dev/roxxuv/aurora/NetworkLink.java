@@ -97,11 +97,11 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
             publisherLock = ch.tryLock();
             if (publisherLock == null) {
                 releaseLock();
-                Log.w("iDroid", "Cannot lock network-dns.lock: already held");
+                Log.w("Aurora", "Cannot lock network-dns.lock: already held");
             }
         } catch (IOException | RuntimeException e) {
             releaseLock();
-            Log.w("iDroid", "Cannot lock network-dns.lock", e);
+            Log.w("Aurora", "Cannot lock network-dns.lock", e);
         }
     }
 
@@ -142,7 +142,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
                 current.releaseLock();
             }
             current = null;
-            Log.w("iDroid", "Default network unavailable", e);
+            Log.w("Aurora", "Default network unavailable", e);
         }
     }
 
@@ -355,7 +355,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
             // No routes were published, so no DNS servers of this network either:
             // clear the previous network's list rather than leave it stale.
             writeDns(null);
-            Log.w("iDroid", "Cannot update network-v4", e);
+            Log.w("Aurora", "Cannot update network-v4", e);
         }
     }
 
@@ -417,7 +417,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
         } catch (IOException e) {
             tmp.delete();
             dns.delete();
-            Log.w("iDroid", "Cannot update network-dns", e);
+            Log.w("Aurora", "Cannot update network-dns", e);
         }
     }
 

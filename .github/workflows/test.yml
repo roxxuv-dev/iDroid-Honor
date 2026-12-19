@@ -157,6 +157,7 @@ jobs:
         run: |
           python3 tests/android/test_translations.py
           python3 scripts/check-translations.py
+          python3 tests/android/test_jni.py
       # The scripts also run under macOS's /bin/bash, 3.2 (the APK workflow, a developer's Mac),
       # which does not read everything a newer bash does (a case inside a command substitution).
       - name: Scripts as bash 3.2 reads them

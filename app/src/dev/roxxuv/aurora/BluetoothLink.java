@@ -36,7 +36,7 @@ import java.util.List;
 
 /** Foreground discovery, Classic pairing and a single LE client. No HCI passthrough. */
 final class BluetoothLink {
-    private static final String TAG = "iDroidBluetooth";
+    private static final String TAG = "AuroraBluetooth";
     // The rate limit survives a temporary loss of focus.
     private static final BluetoothDiscovery discovery = new BluetoothDiscovery();
     // Settings asks for both transports on one tap. Limit them independently.

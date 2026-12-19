@@ -44,7 +44,7 @@ import java.util.zip.ZipException;
  * DownloadService; the guide shows `status`.
  */
 final class FirmwareDownload {
-    private static final String TAG = "iDroid";
+    private static final String TAG = "Aurora";
 
     /** What is downloaded of the firmware of the device the app is now (Device has its members). */
     static long total(Context c) {

@@ -45,7 +45,7 @@ import java.util.Locale;
  * change when they look again (Files: pull down to refresh).
  */
 public final class IosFiles extends DocumentsProvider {
-    private static final String TAG = "iDroid";
+    private static final String TAG = "Aurora";
     static final String AUTHORITY = "dev.roxxuv.aurora.files";
 
     private static final String FILES = "files", MOBILE = "mobile";

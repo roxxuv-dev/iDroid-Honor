@@ -65,7 +65,7 @@ final class MotionLink implements SensorEventListener {
             try {
                 instance = new MotionLink(manager, new LocalServerSocket("idroid.motion." + Process.myUid()));
             } catch (IOException e) {
-                Log.w("iDroid", "Cannot open motion link", e);
+                Log.w("Aurora", "Cannot open motion link", e);
                 return null;
             }
         }

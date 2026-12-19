@@ -45,7 +45,7 @@ import java.util.zip.ZipInputStream;
  * looks into the inbox when it starts.
  */
 final class Installer {
-    private static final String TAG = "iDroid";
+    private static final String TAG = "Aurora";
     static final String ACTION = "dev.roxxuv.aurora.INSTALL";
     private static final ExecutorService worker = Executors.newSingleThreadExecutor();
 

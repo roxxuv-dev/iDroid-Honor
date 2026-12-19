@@ -93,12 +93,15 @@ final class LogShare {
 
     private static File lastArchive;  // break ties on filesystems with coarse modification times
 
+    private static final String ARCHIVE_PREFIX = "aurora-logs-";
+    private static final String LEGACY_ARCHIVE_PREFIX = "idroid-logs-";
+
     // A recipient may still be opening the previous URI. Serialize collectors across
     // activity recreations, never reuse a name and rotate only after a successful close.
     static synchronized File archive(File dir, Contents contents) throws IOException {
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("no " + dir);
         String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date());
-        File zip = File.createTempFile("idroid-logs-" + stamp + "-", ".zip", dir);
+        File zip = File.createTempFile(ARCHIVE_PREFIX + stamp + "-", ".zip", dir);
         try (ZipOutputStream out = new ZipOutputStream(new FileOutputStream(zip))) {
             contents.write(out);
         } catch (IOException | RuntimeException e) {
@@ -109,7 +112,8 @@ final class LogShare {
         File[] files = dir.listFiles();
         if (files != null) for (File f : files) {
             String name = f.getName();
-            if (f.equals(zip) || !name.startsWith("idroid-logs-") || !name.endsWith(".zip")) continue;
+            if (f.equals(zip) || !name.endsWith(".zip")
+                    || !(name.startsWith(ARCHIVE_PREFIX) || name.startsWith(LEGACY_ARCHIVE_PREFIX))) continue;
             if (previous == null || f.equals(lastArchive)
                     || (!previous.equals(lastArchive) && f.lastModified() > previous.lastModified())) {
                 if (previous != null) previous.delete();

@@ -115,7 +115,8 @@ for z in "$dir"/*.zip; do
 done
 ```
 
-- `device.txt` gives the iDroid version (more reliable than the form), device, SoC,
+- `device.txt` gives the app's version on its first line (`- Aurora: VERSION`; older logs
+  say `- iDroid: VERSION`; more reliable than the form), device, SoC,
   Android, kernel, memory, the CPU check and whether setup finished.
 - `gpu-probe.log` says why a GPU was refused ("below the runtime's floor").
 - `ikernel.log`: the process and address of a guest breakpoint or fault, and which
@@ -219,7 +220,7 @@ Return **only a JSON object**, without Markdown fences or surrounding prose. Use
   "fixed_in": null,
   "references": [1601],
   "evidence": [
-    "device.txt: iDroid 0.7.1, POCO X6 Pro (MT6897), Mali-G615 MC6.",
+    "device.txt: Aurora 0.7.1, POCO X6 Pro (MT6897), Mali-G615 MC6.",
     "gpu-host.log: vkQueueSubmit ERROR_DEVICE_LOST about 20 s after the Home Screen.",
     "#1601 is open and follows the same freeze on the Mali-G615 on v0.7.1."
   ],
@@ -229,7 +230,7 @@ Return **only a JSON object**, without Markdown fences or surrounding prose. Use
 
 - `category` is one of the categories above; `confidence` is `high`, `medium` or `low`.
 - `summary`: one line for the maintainers.
-- `reported_version`: the reporter's iDroid version as digits and dots (`0.71` is
+- `reported_version`: the reporter's app version as digits and dots (`0.71` is
   `0.7.1`), preferring `device.txt`; `null` when unknown.
 - `duplicate_of`: the issue number for `duplicate`, otherwise `null`.
 - `fixed_in`: a tag from `releases` for `fixed`, `main` for `fixed_on_main`, otherwise

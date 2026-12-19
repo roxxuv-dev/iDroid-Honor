@@ -30,7 +30,7 @@ import java.util.List;
  * the two ends are always of one build.
  */
 final class Gpu {
-    private static final String TAG = "iDroid";
+    private static final String TAG = "Aurora";
     /** The host's socket, in the abstract namespace: this app's processes alone may connect. */
     private static final String SOCKET = "@dev.roxxuv.aurora.gpu";
     /** The Metal bundle: the phone's, the watch's, and macOS's (Contents/MacOS layout). */

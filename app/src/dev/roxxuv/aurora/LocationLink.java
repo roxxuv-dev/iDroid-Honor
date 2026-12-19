@@ -28,7 +28,7 @@ import java.nio.ByteOrder;
  * nowhere but to this device's ikernel, and ikernel logs none of them.
  */
 final class LocationLink {
-    private static final String TAG = "iDroid";
+    private static final String TAG = "Aurora";
     static final int MAGIC = 0x434c4449;          // 'IDLC'
     static final int REQUEST = 41;                // Activity.requestPermissions' code
     private static final long INTERVAL_MS = 1000;

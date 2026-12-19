@@ -21,7 +21,7 @@ import java.nio.file.Path;
  * the GPU's host (Gpu), started before them where the device has a GPU for it.
  */
 final class Kernel {
-    private static final String TAG = "iDroid";
+    private static final String TAG = "Aurora";
     private static final long PANEL_GONE_MS = 5000;  // for a killed system's panel link to close
     static final String DEFAULT_SERIAL = "F2LXJ0NN0D27";
     /**

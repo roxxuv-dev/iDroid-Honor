@@ -47,7 +47,7 @@ import rikka.shizuku.SystemServiceHelper;
  */
 @SuppressLint({"PrivateApi", "NewApi", "SoonBlockedPrivateApi", "BlockedPrivateApi", "DiscouragedPrivateApi"})
 final class HostPrivilege {
-    private static final String TAG = "iDroid";
+    private static final String TAG = "Aurora";
     static final String PREFS_NAME = "privilege";
     static final String KEY_MODE = "mode";
     private static final String KEY_AUTO_ROOT_AUTHORIZED = "auto_root_authorized";

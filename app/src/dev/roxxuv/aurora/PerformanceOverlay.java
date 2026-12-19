@@ -126,7 +126,7 @@ final class PerformanceOverlay extends TextView {
         try {
             if (enabled) file.createNewFile(); else file.delete();
         } catch (IOException e) {
-            android.util.Log.w("iDroid", "cannot keep the performance overlay setting", e);
+            android.util.Log.w("Aurora", "cannot keep the performance overlay setting", e);
         }
     }
 

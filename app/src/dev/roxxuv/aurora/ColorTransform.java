@@ -17,7 +17,7 @@ import org.lsposed.hiddenapibypass.HiddenApiBypass;
  * Only this app's layer changes; the transform goes when the layer does.
  */
 final class ColorTransform {
-    private static final String TAG = "iDroidColor";
+    private static final String TAG = "AuroraColor";
     private static final float[] NO_TRANSLATION = {0, 0, 0};
     private static final float[] IDENTITY = {1, 0, 0, 0, 1, 0, 0, 0, 1};
 

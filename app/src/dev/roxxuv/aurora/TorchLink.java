@@ -29,7 +29,7 @@ import java.nio.ByteOrder;
  * off if iDroid turned it on and the guest disconnects or shuts down.
  */
 final class TorchLink {
-    private static final String TAG = "iDroid";
+    private static final String TAG = "Aurora";
     static final int REQUEST_MAGIC = 0x52544449;  // 'IDTR'
     static final int STATUS_MAGIC = 0x53544449;   // 'IDTS'
     static final int REQUEST_OFF = 0;             // explicit guest off

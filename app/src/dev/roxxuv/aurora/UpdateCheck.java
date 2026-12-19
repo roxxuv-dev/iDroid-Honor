@@ -131,7 +131,7 @@ final class UpdateCheck {
             } catch (IOException | RuntimeException e) {
                 // Not read, or not there: the API then, where the count of answers to an address may be used up.
                 ofApi = true;
-                android.util.Log.w("iDroid", "update check: the site's answer is not read (" + e + "); the API is asked");
+                android.util.Log.w("Aurora", "update check: the site's answer is not read (" + e + "); the API is asked");
                 try {
                     newer = api(current, chinese, beta);
                 } catch (Limited x) {
@@ -140,9 +140,9 @@ final class UpdateCheck {
                     error = reason(x);
                 }
             }
-            android.util.Log.i("iDroid", "update check: " + (newer == null ? "the latest" : newer.version + " is newer")
+            android.util.Log.i("Aurora", "update check: " + (newer == null ? "the latest" : newer.version + " is newer")
                     + (ofApi ? " (asked of the API)" : " (asked of the site)"));
-            if (error != null) android.util.Log.w("iDroid", "update check: " + error);
+            if (error != null) android.util.Log.w("Aurora", "update check: " + error);
             final Release n = newer;
             final String err = error;
             main.post(() -> result.done(n, err));

@@ -51,14 +51,14 @@ final class GamepadExtras implements SensorEventListener {
             if (accel != null) flags |= ACCEL;
             if (gyro != null) flags |= GYRO;
         } catch (SecurityException | IllegalArgumentException | IllegalStateException | UnsupportedOperationException e) {
-            Log.w("iDroid", "Controller sensors unavailable", e);
+            Log.w("Aurora", "Controller sensors unavailable", e);
         }
         if (nintendo) return;
         try {
             for (Light light : device.getLightsManager().getLights())
                 if (light.getType() == Light.LIGHT_TYPE_INPUT && light.hasRgbControl()) flags |= RGB;
         } catch (SecurityException | IllegalArgumentException | IllegalStateException | UnsupportedOperationException e) {
-            Log.w("iDroid", "Controller light query unavailable", e);
+            Log.w("Aurora", "Controller light query unavailable", e);
         }
     }
 
@@ -88,12 +88,12 @@ final class GamepadExtras implements SensorEventListener {
         try {
             if (want) {
                 if (accel != null && !manager.registerListener(this, accel, 10000, handler))
-                    Log.w("iDroid", "Controller accelerometer registration declined");
+                    Log.w("Aurora", "Controller accelerometer registration declined");
                 if (gyro != null && !manager.registerListener(this, gyro, 10000, handler))
-                    Log.w("iDroid", "Controller gyroscope registration declined");
+                    Log.w("Aurora", "Controller gyroscope registration declined");
             } else manager.unregisterListener(this);
         } catch (SecurityException | IllegalArgumentException | IllegalStateException | UnsupportedOperationException e) {
-            Log.w("iDroid", "Controller sensor registration failed", e);
+            Log.w("Aurora", "Controller sensor registration failed", e);
         }
     }
 

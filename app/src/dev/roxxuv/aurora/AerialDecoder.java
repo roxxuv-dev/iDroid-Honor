@@ -110,7 +110,7 @@ final class AerialDecoder implements Closeable {
             decoder = null;
             return ready;
         } catch (IOException | RuntimeException unsupported) {
-            Log.w("iDroidVideo", "Aerial unavailable: " + unsupported);
+            Log.w("AuroraVideo", "Aerial unavailable: " + unsupported);
             return null;
         } finally {
             if (source != null) source.release();

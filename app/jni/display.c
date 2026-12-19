@@ -40,7 +40,7 @@
 
 #include "../../kernel/display_link.h"
 
-#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "iDroid", __VA_ARGS__)
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "Aurora", __VA_ARGS__)
 
 enum { kBuffers = 16 };
 struct Buffer {
@@ -1615,7 +1615,7 @@ JNIEXPORT jboolean JNICALL Java_dev_roxxuv_aurora_DisplayLink_listeningNative(JN
 
 // Live presented refresh rate of the physical Android display (bounded by its active mode),
 // used to relax ADPF targets under thermal or power caps without reacting to idle LTPO dips.
-JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setDisplayRefreshRate(
+JNIEXPORT void JNICALL Java_dev_roxxuv_aurora_DisplayLink_setDisplayRefreshRate(
     JNIEnv* env, jclass cls, jint display_id, jfloat mode_hz, jfloat live_hz, jboolean capped) {
   (void)env;
   (void)cls;

@@ -516,7 +516,7 @@ final class Gamepad {
                 if (lights == null) lights = manager.openSession();
                 lights.requestLights(request.build());
             } catch (SecurityException | IllegalArgumentException | IllegalStateException | UnsupportedOperationException e) {
-                Log.w("iDroid", "Controller lights unavailable", e);
+                Log.w("Aurora", "Controller lights unavailable", e);
                 closeLights();
             }
         }
@@ -536,7 +536,7 @@ final class Gamepad {
                 rumble = next >= 2 ? manager : null;
                 motor = single;
             } catch (SecurityException | IllegalArgumentException | IllegalStateException | UnsupportedOperationException e) {
-                Log.w("iDroid", "Controller motor discovery unavailable", e);
+                Log.w("Aurora", "Controller motor discovery unavailable", e);
                 cancelRumble();
                 output.reset();
                 channels = 0;
@@ -556,7 +556,7 @@ final class Gamepad {
                 } else if (channels == 1) motor.vibrate(effect(motors, pulses, 0, 1));
                 playing = true;
             } catch (SecurityException | IllegalArgumentException | IllegalStateException | UnsupportedOperationException e) {
-                Log.w("iDroid", "Controller rumble unavailable", e);
+                Log.w("Aurora", "Controller rumble unavailable", e);
                 cancelRumble();
             }
         }
@@ -581,7 +581,7 @@ final class Gamepad {
                 if (rumble != null) rumble.cancel();
                 else if (motor != null) motor.cancel();
             } catch (SecurityException | IllegalArgumentException | IllegalStateException | UnsupportedOperationException e) {
-                Log.w("iDroid", "Cannot stop controller rumble", e);
+                Log.w("Aurora", "Cannot stop controller rumble", e);
             }
         }
 
@@ -589,7 +589,7 @@ final class Gamepad {
             if (lights == null) return;
             try { lights.close(); }
             catch (SecurityException | IllegalArgumentException | IllegalStateException | UnsupportedOperationException e) {
-                Log.w("iDroid", "Cannot release controller lights", e);
+                Log.w("Aurora", "Cannot release controller lights", e);
             }
             lights = null;
         }
