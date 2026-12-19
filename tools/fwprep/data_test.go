@@ -862,8 +862,21 @@ func TestDataCmdSpringBoardPreservesXMLAndRejectsSymlink(t *testing.T) {
 	if err := os.MkdirAll(disks, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// Existing non-empty disk0s1 lets makeDisk return without invoking ikernel.
-	if err := os.WriteFile(filepath.Join(disks, "disk0s1"), []byte("x"), 0o644); err != nil {
+	// A complete APFS disk0s1 lets makeDisk return without invoking ikernel.
+	disk := filepath.Join(disks, "disk0s1")
+	f, err := os.Create(disk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(128 << 30); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt([]byte("NXSB"), 32); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
 	sysDir := filepath.Join(root, "System/Library/CoreServices")
