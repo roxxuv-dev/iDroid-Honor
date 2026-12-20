@@ -1,0 +1,367 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "rox.xuvv" <289301167+roxxuv-dev@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 19:02:14 +0200
+Subject: [PATCH] Runtime: probe linear modifiers on pooled alignment refusals
+
+The Honor capture on ca41b0d shows pooled images refused on alignment with laid=own and explicit=none. Query DRM_FORMAT_MOD_LINEAR support for those image formats, linear usages, flags and view formats before changing the placement path. Report modifier feature bits, required view features, the exact Vulkan query result and maximum extent directly on stderr, once per combination and at most 128 combinations per process. Do not create or bind a modifier image or change any refusal, alignment constant, memory check, layout or synchronization.
+
+Document the diagnostic and add unit coverage for deduplication, the bound and query-result formatting. Verified cargo check --tests --target x86_64-unknown-linux-gnu -p metal2vulkan-runtime (existing record_calls warning); unit execution and device behavior are not verified here.
+
+Upstream-Status: Pending
+Signed-off-by: rox.xuvv <289301167+roxxuv-dev@users.noreply.github.com>
+---
+ crates/metal2vulkan-runtime/README.md        |   8 +
+ crates/metal2vulkan-runtime/src/over_diag.rs | 146 +++++++++++++++++++
+ crates/metal2vulkan-runtime/src/texture.rs   | 121 ++++++++++++++-
+ 3 files changed, 273 insertions(+), 2 deletions(-)
+
+diff --git a/crates/metal2vulkan-runtime/README.md b/crates/metal2vulkan-runtime/README.md
+index f8813b8020d57df133931c7ce2d4547a07fc2a6c..1ad573542d5209ed322f54ea49ee95843d4e7680 100644
+--- a/crates/metal2vulkan-runtime/README.md
++++ b/crates/metal2vulkan-runtime/README.md
+@@ -3047,6 +3047,14 @@ recurring refusal whose offsets change does not write another line. A process wr
+ kinds; the first kind past that bound writes one line saying later kinds are not written.
+ Reporting changes no refusal and counts nothing.
+ 
++For a pooled, non-explicit image refused on binding alignment, a bounded capability query also
++reports `metal2vulkan: linear-modifier-probe`: once per format, linear usage, image flags and
++view-format list, at most 128 combinations per process. It names whether the modifier extension is
++enabled, the `DRM_FORMAT_MOD_LINEAR` feature bits and the features needed for each view, and the
++exact Vulkan image-format query result and maximum extent. `query_supported=true` means only that
++the format query succeeded, not that an image can be placed in the pooled memory. The probe creates
++or binds no image and changes no alignment, memory, layout or synchronization check.
++
+ ### Known gaps of textures
+ 
+ - A texture of `Memoryless` storage holds device memory, a Private texture's image, where
+diff --git a/crates/metal2vulkan-runtime/src/over_diag.rs b/crates/metal2vulkan-runtime/src/over_diag.rs
+index 04180e5a6133006749e57fd3fff008ed38d25bef..bb6c6f2b2046f350d803a5b3b8655dd90ecea18c 100644
+--- a/crates/metal2vulkan-runtime/src/over_diag.rs
++++ b/crates/metal2vulkan-runtime/src/over_diag.rs
+@@ -21,6 +21,9 @@ use std::sync::Mutex;
+ /// The most distinct refusal kinds a process writes a line for.
+ const MAX_LINES: usize = 128;
+ 
++/// The most distinct pooled alignment refusals with a linear-modifier capability query.
++const MAX_MODIFIER_PROBES: usize = 128;
++
+ /// Where in the runtime a texture over a buffer was refused in place.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub(crate) enum Site {
+@@ -149,6 +152,108 @@ static STATE: Mutex<State> = Mutex::new(State {
+     limited: false,
+ });
+ 
++/// The distinct format and usage combinations already queried for a linear modifier.
++static MODIFIER_PROBES: Mutex<Vec<String>> = Mutex::new(Vec::new());
++
++/// The facts a linear-modifier probe reports for one pooled alignment refusal.
++pub(crate) struct ModifierCapability<'a> {
++    pub(crate) format: PixelFormat,
++    pub(crate) format_vk: u32,
++    pub(crate) usage: u32,
++    pub(crate) flags: u32,
++    pub(crate) modifier_enabled: bool,
++    pub(crate) modifier_features: Option<u64>,
++    pub(crate) modifier_keeps: bool,
++    pub(crate) query_result: Option<i32>,
++    pub(crate) extent: Option<(u32, u32, u32)>,
++    pub(crate) view_features: &'a [(u32, Option<u64>, u64)],
++}
++
++/// Whether this process has not yet queried this format, usage, flags and view-format list, within
++/// [`MAX_MODIFIER_PROBES`]. The key list is bounded so the diagnostic cannot grow with a workload.
++pub(crate) fn modifier_probe_once(format: u32, usage: u32, flags: u32, views: &[u32]) -> bool {
++    let key = format!("{format}:{usage}:{flags}:{views:?}");
++    let mut probes = crate::device::lock(&MODIFIER_PROBES);
++    remember_modifier_probe(&mut probes, key)
++}
++
++/// Remembers one new query key while the process's probe bound has room.
++fn remember_modifier_probe(probes: &mut Vec<String>, key: String) -> bool {
++    if probes.contains(&key) || probes.len() == MAX_MODIFIER_PROBES {
++        return false;
++    }
++    probes.push(key);
++    true
++}
++
++/// Reports the result of the first linear-modifier capability query for one format and usage.
++pub(crate) fn modifier_capability(probe: ModifierCapability<'_>) {
++    let line = modifier_capability_text(probe);
++    let _ = std::io::stderr().lock().write_all(line.as_bytes());
++}
++
++/// The capability query's line, including its terminating newline.
++fn modifier_capability_text(probe: ModifierCapability<'_>) -> String {
++    let ModifierCapability {
++        format,
++        format_vk,
++        usage,
++        flags,
++        modifier_enabled,
++        modifier_features,
++        modifier_keeps,
++        query_result,
++        extent,
++        view_features,
++    } = probe;
++    let mut line = format!(
++        "metal2vulkan: linear-modifier-probe format={}/{} format_vk={format_vk:#x} \
++         image_usage={usage:#x} flags={flags:#x} modifier_ext={modifier_enabled}",
++        format.name(),
++        format.as_raw(),
++    );
++    match modifier_features {
++        Some(features) => {
++            let _ = write!(line, " modifier_features={features:#x}");
++        }
++        None => line.push_str(" modifier_features=-"),
++    }
++    let _ = write!(line, " modifier_keeps={modifier_keeps}");
++    match query_result {
++        Some(result) => {
++            let _ = write!(
++                line,
++                " query_result={result} query_supported={}",
++                extent.is_some()
++            );
++        }
++        None => line.push_str(" query_result=- query_supported=-"),
++    }
++    match extent {
++        Some((width, height, depth)) => {
++            let _ = write!(line, " max_extent={width}x{height}x{depth}");
++        }
++        None => line.push_str(" max_extent=-"),
++    }
++    line.push_str(" view_features=[");
++    for (index, &(format, features, required)) in view_features.iter().enumerate() {
++        if index != 0 {
++            line.push(',');
++        }
++        match features {
++            Some(features) => {
++                let _ = write!(line, "{format:#x}:{features:#x}/{required:#x}");
++            }
++            None => {
++                let _ = write!(line, "{format:#x}:-/{required:#x}");
++            }
++        }
++    }
++    line.push(']');
++    line.push('\n');
++    line
++}
++
+ /// Reports a refusal at `ctx` under `cause`, with its exact numbers in `details`, once for each
+ /// categorical kind in the process and at most [`MAX_LINES`] kinds in all.
+ pub(crate) fn refusal(ctx: Ctx, cause: OverCause, details: &Details) {
+@@ -334,6 +439,47 @@ fn report(
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn modifier_probe_keys_are_unique_and_bounded() {
++        let mut probes = Vec::new();
++        assert!(remember_modifier_probe(&mut probes, "44:7:0:[44]".into()));
++        assert!(!remember_modifier_probe(&mut probes, "44:7:0:[44]".into()));
++        for i in 1..MAX_MODIFIER_PROBES {
++            assert!(remember_modifier_probe(&mut probes, format!("query-{i}")));
++        }
++        assert!(!remember_modifier_probe(&mut probes, "beyond-bound".into()));
++        assert_eq!(probes.len(), MAX_MODIFIER_PROBES);
++    }
++
++    #[test]
++    fn modifier_probe_line_keeps_the_exact_result_and_view_features() {
++        for (result, extent, supported) in [
++            (Some(0), Some((4096, 4096, 1)), "true"),
++            (Some(-11), None, "false"),
++            (None, None, "-"),
++        ] {
++            let line = modifier_capability_text(ModifierCapability {
++                format: PixelFormat::BGRA8Unorm,
++                format_vk: 44,
++                usage: 7,
++                flags: 8,
++                modifier_enabled: result.is_some(),
++                modifier_features: Some(0x7),
++                modifier_keeps: false,
++                query_result: result,
++                extent,
++                view_features: &[(44, Some(0x7), 0x3), (50, None, 0x1)],
++            });
++            let result_text = result.map_or_else(|| "-".to_string(), |code| code.to_string());
++            assert!(line.contains(&format!(
++                "query_result={result_text} query_supported={supported}"
++            )));
++            assert!(line.contains("format_vk=0x2c image_usage=0x7 flags=0x8"));
++            assert!(line.contains("modifier_features=0x7 modifier_keeps=false"));
++            assert!(line.ends_with("view_features=[0x2c:0x7/0x3,0x32:-/0x1]\n"));
++        }
++    }
++
+     #[test]
+     fn a_refusal_line_names_site_attempt_and_every_field() {
+         let ctx = Ctx::at(Site::TextureFit).attempt(2);
+diff --git a/crates/metal2vulkan-runtime/src/texture.rs b/crates/metal2vulkan-runtime/src/texture.rs
+index 8306ccb1fd9c3c079983e78a6628942c1b7afad7..263a557b8db8a9cf7e5759051004c9ce23fc3e54 100644
+--- a/crates/metal2vulkan-runtime/src/texture.rs
++++ b/crates/metal2vulkan-runtime/src/texture.rs
+@@ -5774,6 +5774,9 @@ fn linear_info<'a>(
+ /// `image` is the device's, linear, of one level and layer of a color format.
+ unsafe fn unfit(
+     core: &Core,
++    d: &TextureDescriptor,
++    shape: &Shape,
++    plan: &Plan,
+     image: vk::Image,
+     requirements: &vk::MemoryRequirements,
+     own: bool,
+@@ -5819,6 +5822,19 @@ unsafe fn unfit(
+         None
+     };
+     if let Some(cause) = cause {
++        if cause == OverCause::Alignment
++            && !own
++            && matches!(
++                bind,
++                Bind::InPlace {
++                    handle: None,
++                    explicit: Explicit::None,
++                    ..
++                }
++            )
++        {
++            linear_modifier_probe(core, d, shape, plan);
++        }
+         report_fit(
+             core,
+             ctx,
+@@ -5924,7 +5940,7 @@ unsafe fn in_place_fit(
+     let own = dedicated.requires_dedicated_allocation != vk::FALSE;
+     // SAFETY: the image is the device's, linear, of one level and layer of a color format (a
+     // texture over a buffer's, `over_texel`).
+-    let cause = unsafe { unfit(core, image, &requirements, own, bind, ctx) };
++    let cause = unsafe { unfit(core, d, shape, plan, image, &requirements, own, bind, ctx) };
+     // SAFETY: nothing else holds the image, which is bound to nothing.
+     unsafe { device.destroy_image(image, None) };
+     match cause {
+@@ -7022,7 +7038,9 @@ impl Made {
+         } = bind
+         {
+             // SAFETY: the image is the device's, linear, of one level and layer of a color format.
+-            if let Some(cause) = unsafe { unfit(core, image, &requirements, own, bind, ctx) } {
++            if let Some(cause) =
++                unsafe { unfit(core, d, shape, plan, image, &requirements, own, bind, ctx) }
++            {
+                 return Err(Unmade::Unfit(cause));
+             }
+             (Backing::InBlock, memory, base + at)
+@@ -7180,6 +7198,105 @@ impl Made {
+     }
+ }
+ 
++/// Reports whether an image with `plan`'s exact usage, flags and view formats is supported as a
++/// `DRM_FORMAT_MOD_LINEAR` image. Called once per distinct combination when a pooled image fails
++/// with a misaligned binding place. This query does not create or bind an image.
++fn linear_modifier_probe(core: &Core, d: &TextureDescriptor, shape: &Shape, plan: &Plan) {
++    let views = if plan.view_formats.is_empty() {
++        vec![plan.format]
++    } else {
++        plan.view_formats.clone()
++    };
++    let view_raw: Vec<u32> = views.iter().map(|format| format.as_raw() as u32).collect();
++    let flags = plan.flags(shape);
++    let usage = plan.linear_usage();
++    if !over_diag::modifier_probe_once(
++        plan.format.as_raw() as u32,
++        usage.as_raw(),
++        flags.as_raw(),
++        &view_raw,
++    ) {
++        return;
++    }
++
++    let enabled = core.exports.modifiers;
++    let view_features: Vec<(u32, Option<u64>, u64)> = views
++        .iter()
++        .map(|&format| {
++            let features = enabled
++                .then(|| crate::surface::mod_linear_features(core, format))
++                .flatten();
++            let needed = core.format_features(format).1 & kept_features(format, plan.usage);
++            (
++                format.as_raw() as u32,
++                features.map(|bits| bits.as_raw()),
++                needed.as_raw(),
++            )
++        })
++        .collect();
++    let modifier_features = match view_features
++        .iter()
++        .find(|&&(format, ..)| format == plan.format.as_raw() as u32)
++    {
++        Some(&(_, features, _)) => features,
++        None if enabled => {
++            crate::surface::mod_linear_features(core, plan.format).map(|features| features.as_raw())
++        }
++        None => None,
++    };
++    let modifier_keeps = view_features.iter().all(|&(_, features, required)| {
++        features.is_some_and(|features| features & required == required)
++    });
++
++    let (query_result, extent) = if enabled {
++        let mut list = vk::ImageFormatListCreateInfo::default().view_formats(&plan.view_formats);
++        let mut modifier = vk::PhysicalDeviceImageDrmFormatModifierInfoEXT::default()
++            .drm_format_modifier(0)
++            .sharing_mode(vk::SharingMode::EXCLUSIVE);
++        let mut info = vk::PhysicalDeviceImageFormatInfo2::default()
++            .format(plan.image_format())
++            .ty(shape.image_type)
++            .tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT)
++            .usage(usage)
++            .flags(flags)
++            .push_next(&mut modifier);
++        if !plan.view_formats.is_empty() {
++            info = info.push_next(&mut list);
++        }
++        let mut properties = vk::ImageFormatProperties2::default();
++        // SAFETY: the physical device is the instance's Vulkan 1.3 device and the modifier
++        // extension is enabled. This is the same format and modifier query used by explicit images.
++        let result = unsafe {
++            (core.instance.vk()).get_physical_device_image_format_properties2(
++                core.physical,
++                &info,
++                &mut properties,
++            )
++        };
++        let extent = result.ok().map(|()| {
++            let max = properties.image_format_properties.max_extent;
++            (max.width, max.height, max.depth)
++        });
++        let result_code = result.as_ref().map_or_else(|error| error.as_raw(), |_| 0);
++        (Some(result_code), extent)
++    } else {
++        (None, None)
++    };
++
++    over_diag::modifier_capability(over_diag::ModifierCapability {
++        format: d.pixel_format,
++        format_vk: plan.format.as_raw() as u32,
++        usage: usage.as_raw(),
++        flags: flags.as_raw(),
++        modifier_enabled: enabled,
++        modifier_features,
++        modifier_keeps,
++        query_result,
++        extent,
++        view_features: &view_features,
++    });
++}
++
+ /// Where the texels of a texture in place over a buffer lie ([`Buffer::new_texture`]): the
+ /// `VkBuffer` commands reach the buffer's bytes through, which spans their allocation, so that two
+ /// textures whose bytes meet name one; the first texel's offset there; and the bytes from one
