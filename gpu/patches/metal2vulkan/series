@@ -113,3 +113,4 @@ Forward-scalar-fragment-colors-from-known-struct-mem.patch
 Runtime-answer-a-pixel-format-s-image-memory-alignme.patch
 Runtime-report-over-copy-refusals-on-stderr.patch
 Runtime-probe-linear-modifiers-on-pooled-alignment-r.patch
+Runtime-inspect-linear-modifier-image-requirements-o.patch
