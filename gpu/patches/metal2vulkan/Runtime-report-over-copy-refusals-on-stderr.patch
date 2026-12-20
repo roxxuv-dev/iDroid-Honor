@@ -1,0 +1,1685 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "rox.xuvv" <289301167+roxxuv-dev@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 14:45:44 +0200
+Subject: [PATCH] Runtime: report over-copy refusals on stderr
+
+When the runtime refuses to keep a texture in place over a buffer, the
+counters record only the OverCause, leaving the placement numbers that
+failed unseen in device logs. Add an always-on bounded diagnostic: each
+categorical kind of refusal writes one line to stderr with the site,
+attempt, cause, texture format, extent and usages, memory class and
+origin, laid and explicit kinds, handle and memory types, allocation
+ownership, base and offset, block, buffer and import lengths, image
+size, alignment and memory-type bits, dma-buf bits, the laid and asked
+plane layouts, ends, reach and restore limit, and the live over-import
+and allocation bounds. A process writes at most 128 kinds, then one
+line saying later kinds are not written. The reporter uses no logger
+and no environment variable and changes no refusal.
+
+Cover every OverCause refusal path in texture.rs: buffer and memory
+checks, linear and explicit in-block fits, explicit dma-buf imports,
+plane layout checks, second planes, copies, shadows, resolves and
+stand-ins. Update the runtime README.
+
+Upstream-Status: Pending
+Signed-off-by: rox.xuvv <289301167+roxxuv-dev@users.noreply.github.com>
+---
+ crates/metal2vulkan-runtime/README.md        |  21 +
+ crates/metal2vulkan-runtime/src/lib.rs       |   1 +
+ crates/metal2vulkan-runtime/src/over_diag.rs | 446 +++++++++++
+ crates/metal2vulkan-runtime/src/texture.rs   | 744 +++++++++++++++++--
+ 4 files changed, 1141 insertions(+), 71 deletions(-)
+ create mode 100644 crates/metal2vulkan-runtime/src/over_diag.rs
+
+diff --git a/crates/metal2vulkan-runtime/README.md b/crates/metal2vulkan-runtime/README.md
+index 11b230e7f7795f705449772cae9c082bf48620c0..f8813b8020d57df133931c7ce2d4547a07fc2a6c 100644
+--- a/crates/metal2vulkan-runtime/README.md
++++ b/crates/metal2vulkan-runtime/README.md
+@@ -3026,6 +3026,27 @@ that may reach one through a handle (`Metrics::two_plane_contents`,
+   nor writes has null elements, and one not made for shader writes has no storage element. Plain
+   Metal reads and writes such a texture all the same; its validation asserts (M3 Max, macOS 27.0.1).
+ 
++### Over-copy refusal diagnostics
++
++A texture that the runtime refuses in place and copies reports the refusal on stderr, always and
++without an environment variable or logger: one line for the first refusal of each categorical kind
++in the process. The line starts `metal2vulkan: over refusal` and names the site (`dry-check`,
++`dry-fit`, `texture-check`, `texture-fit`, `texture-copy`, `second-plane`, `resolve`, `stand-in`
++or `shadow`), the fit attempt, the `OverCause`, the pixel format and its Vulkan format, extent,
++usage, image usage and linear usage, buffer pitch, memory class, origin (`pool`, `copy`,
++`import`, `export`, `surface` or `sparse`), laid (`own`, `dma-buf` or `host`) and explicit
++(`none`, `dma-buf` or `in-block`) kinds, handle, memory type and chosen memory type, allocation
++ownership, base, offset and their place, block, buffer and import lengths, the image's size,
++alignment and memory type bits, dma-buf memory type bits, the driver's laid layout and the asked
++plane layout where one was asked, the texture end, plane end and allocation end, reach and restore
++limit, and the live over-imports, their bound, live blocks and allocation bound with whether an fd
++was spare. A field that does not apply to the site prints `-`; addresses print in hexadecimal and
++lengths and offsets in decimal. Kinds separate on site, attempt, cause, format, usage, memory
++class, origin, laid and explicit kinds, handle, memory type and allocation ownership, so a
++recurring refusal whose offsets change does not write another line. A process writes at most 128
++kinds; the first kind past that bound writes one line saying later kinds are not written.
++Reporting changes no refusal and counts nothing.
++
+ ### Known gaps of textures
+ 
+ - A texture of `Memoryless` storage holds device memory, a Private texture's image, where
+diff --git a/crates/metal2vulkan-runtime/src/lib.rs b/crates/metal2vulkan-runtime/src/lib.rs
+index 6387ecb51d030486e121eab9125f45b3ce6fc4b0..a1bd2300bd3a5330c53b4696382726635df20e46 100644
+--- a/crates/metal2vulkan-runtime/src/lib.rs
++++ b/crates/metal2vulkan-runtime/src/lib.rs
+@@ -51,6 +51,7 @@ mod kernel_map;
+ mod memory;
+ mod mesh_draw;
+ mod over;
++mod over_diag;
+ mod own;
+ mod pass;
+ mod pass_trace;
+diff --git a/crates/metal2vulkan-runtime/src/over_diag.rs b/crates/metal2vulkan-runtime/src/over_diag.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..04180e5a6133006749e57fd3fff008ed38d25bef
+--- /dev/null
++++ b/crates/metal2vulkan-runtime/src/over_diag.rs
+@@ -0,0 +1,446 @@
++// SPDX-License-Identifier: GPL-2.0-or-later OR LGPL-3.0-or-later
++//! Bounded, always-on stderr diagnostics for a texture over a buffer that the runtime does not
++//! keep in place ([`crate::texture`]'s placement checks).
++//!
++//! Each refusal reports the exact numbers its check compared: the image's base, place, alignment,
++//! size and memory type, the block, the pitch, the reach, the layout and the buffer or import
++//! length. One line is written for the first occurrence of each categorical kind (site, attempt,
++//! cause, format, usage, memory class, origin, laid and explicit kinds, handle, memory type and
++//! whether an allocation of its own is required). A process writes at most [`MAX_LINES`] distinct
++//! kinds; the first kind past the limit writes one line saying so, and later kinds are not
++//! written. Every line is one `std::io::stderr` write: it uses no logging target and reads no
++//! environment variable, and reporting never changes a refusal.
++
++use crate::counters::OverCause;
++use crate::memory::MemoryClass;
++use metal2vulkan::metal::{PixelFormat, TextureUsage};
++use std::fmt::Write as _;
++use std::io::Write as _;
++use std::sync::Mutex;
++
++/// The most distinct refusal kinds a process writes a line for.
++const MAX_LINES: usize = 128;
++
++/// Where in the runtime a texture over a buffer was refused in place.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) enum Site {
++    /// The dry run's check of the buffer's layout and memory ([`crate::texture`]'s `over_cause`).
++    DryCheck,
++    /// The dry run's fit of the linear image.
++    DryFit,
++    /// A texture's check of the buffer's layout and memory.
++    TextureCheck,
++    /// A texture's fit of the linear image.
++    TextureFit,
++    /// A texture's making of the copied image of its own.
++    TextureCopy,
++    /// A shadow image's making.
++    Shadow,
++    /// A second plane's image.
++    SecondPlane,
++    /// A resolving image's making.
++    Resolve,
++    /// A render target's stand-in image's making.
++    StandIn,
++}
++
++impl Site {
++    /// The name the line gives the site.
++    const fn name(self) -> &'static str {
++        match self {
++            Site::DryCheck => "dry-check",
++            Site::DryFit => "dry-fit",
++            Site::TextureCheck => "texture-check",
++            Site::TextureFit => "texture-fit",
++            Site::TextureCopy => "texture-copy",
++            Site::Shadow => "shadow",
++            Site::SecondPlane => "second-plane",
++            Site::Resolve => "resolve",
++            Site::StandIn => "stand-in",
++        }
++    }
++}
++
++/// The site, attempt and base facts a refusal is reported under: an attempt counts the linear
++/// images a fit tries before it gives up.
++#[derive(Clone, Copy)]
++pub(crate) struct Ctx {
++    pub(crate) site: Site,
++    pub(crate) attempt: u8,
++    pub(crate) details: Details,
++}
++
++impl Ctx {
++    /// The site before any fit attempt, with no facts filled.
++    pub(crate) fn at(site: Site) -> Self {
++        Self {
++            site,
++            attempt: 0,
++            details: Details::default(),
++        }
++    }
++
++    /// The same site at `attempt`.
++    pub(crate) fn attempt(self, attempt: u8) -> Self {
++        Self { attempt, ..self }
++    }
++
++    /// The same site and attempt, starting from `details`.
++    pub(crate) fn with_details(self, details: Details) -> Self {
++        Self { details, ..self }
++    }
++}
++
++/// The facts a refusal line carries; an unset field prints `-`.
++#[derive(Clone, Copy, Default)]
++pub(crate) struct Details {
++    pub(crate) format: Option<PixelFormat>,
++    pub(crate) format_vk: Option<u32>,
++    pub(crate) width: Option<u32>,
++    pub(crate) height: Option<u32>,
++    pub(crate) usage: Option<TextureUsage>,
++    pub(crate) image_usage: Option<u32>,
++    pub(crate) linear_usage: Option<u32>,
++    pub(crate) bytes_per_row: Option<u64>,
++    pub(crate) class: Option<MemoryClass>,
++    pub(crate) origin: Option<&'static str>,
++    pub(crate) laid: Option<&'static str>,
++    pub(crate) explicit: Option<&'static str>,
++    pub(crate) handle: Option<u32>,
++    pub(crate) memory_type: Option<u32>,
++    pub(crate) chosen_memory_type: Option<u32>,
++    pub(crate) own: Option<bool>,
++    pub(crate) base: Option<u64>,
++    pub(crate) at: Option<u64>,
++    pub(crate) block_len: Option<u64>,
++    pub(crate) buffer_len: Option<u64>,
++    pub(crate) import_len: Option<u64>,
++    pub(crate) size: Option<u64>,
++    pub(crate) alignment: Option<u64>,
++    pub(crate) memory_type_bits: Option<u32>,
++    pub(crate) dma_types: Option<u32>,
++    pub(crate) layout_offset: Option<u64>,
++    pub(crate) layout_row_pitch: Option<u64>,
++    pub(crate) layout_size: Option<u64>,
++    pub(crate) asked_offset: Option<u64>,
++    pub(crate) asked_row_pitch: Option<u64>,
++    pub(crate) texture_end: Option<u64>,
++    pub(crate) plane_end: Option<u64>,
++    pub(crate) allocation_end: Option<u64>,
++    pub(crate) reach: Option<u64>,
++    pub(crate) restore_limit: Option<u64>,
++    pub(crate) over_imports_live: Option<u64>,
++    pub(crate) over_imports_bound: Option<u64>,
++    pub(crate) blocks_live: Option<u64>,
++    pub(crate) allocations_max: Option<u64>,
++    pub(crate) fd_spare: Option<bool>,
++}
++
++/// The process's refusal kinds already written, and whether the limit's line was written.
++#[derive(Default)]
++struct State {
++    keys: Vec<String>,
++    limited: bool,
++}
++
++/// The process's [`State`].
++static STATE: Mutex<State> = Mutex::new(State {
++    keys: Vec::new(),
++    limited: false,
++});
++
++/// Reports a refusal at `ctx` under `cause`, with its exact numbers in `details`, once for each
++/// categorical kind in the process and at most [`MAX_LINES`] kinds in all.
++pub(crate) fn refusal(ctx: Ctx, cause: OverCause, details: &Details) {
++    let mut state = crate::device::lock(&STATE);
++    report(&mut state, ctx, cause, details, |line| {
++        let mut bytes = line.to_owned();
++        bytes.push('\n');
++        let _ = std::io::stderr().lock().write_all(bytes.as_bytes());
++    });
++}
++
++/// Which refusal kinds a line separates: its site and attempt, cause, format, usage, memory class,
++/// origin, laid and explicit kinds, handle, memory type and whether an allocation of its own is
++/// required.
++fn key(ctx: Ctx, cause: OverCause, details: &Details) -> String {
++    format!(
++        "{}|{}|{cause:?}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
++        ctx.site.name(),
++        ctx.attempt,
++        details.format.map_or("-", PixelFormat::name),
++        details.usage.map_or(0, |usage| usage.as_raw()),
++        details.class.map_or("-", class_name),
++        details.origin.unwrap_or("-"),
++        details.laid.unwrap_or("-"),
++        details.explicit.unwrap_or("-"),
++        details
++            .handle
++            .map_or_else(|| "-".to_string(), |value| format!("{value:#x}")),
++        details
++            .memory_type
++            .map_or_else(|| "-".to_string(), |value| value.to_string()),
++        details
++            .own
++            .map_or("-", |own| if own { "true" } else { "false" }),
++    )
++}
++
++/// The name of `class` on a refusal line.
++const fn class_name(class: MemoryClass) -> &'static str {
++    match class {
++        MemoryClass::Private => "private",
++        MemoryClass::Shared => "shared",
++    }
++}
++
++/// Appends a decimal field to `line`, or `-` where unset.
++fn decimal<T: std::fmt::Display>(line: &mut String, name: &str, value: Option<T>) {
++    match value {
++        Some(value) => {
++            let _ = write!(line, " {name}={value}");
++        }
++        None => {
++            let _ = write!(line, " {name}=-");
++        }
++    }
++}
++
++/// Appends a hexadecimal field to `line`, or `-` where unset.
++fn hex(line: &mut String, name: &str, value: Option<u32>) {
++    match value {
++        Some(value) => {
++            let _ = write!(line, " {name}={value:#x}");
++        }
++        None => {
++            let _ = write!(line, " {name}=-");
++        }
++    }
++}
++
++/// Appends a hexadecimal 64-bit field to `line`, or `-` where unset.
++fn address(line: &mut String, name: &str, value: Option<u64>) {
++    match value {
++        Some(value) => {
++            let _ = write!(line, " {name}={value:#x}");
++        }
++        None => {
++            let _ = write!(line, " {name}=-");
++        }
++    }
++}
++
++/// The line of a refusal at `ctx` under `cause`, with every field of `details` in its fixed
++/// order.
++fn text(ctx: Ctx, cause: OverCause, details: &Details) -> String {
++    let mut line = format!(
++        "metal2vulkan: over refusal site={} attempt={} cause={cause:?}",
++        ctx.site.name(),
++        ctx.attempt
++    );
++    match details.format {
++        Some(format) => {
++            let _ = write!(line, " format={}/{}", format.name(), format.as_raw());
++        }
++        None => line.push_str(" format=-"),
++    }
++    hex(&mut line, "format_vk", details.format_vk);
++    decimal(&mut line, "width", details.width);
++    decimal(&mut line, "height", details.height);
++    hex(
++        &mut line,
++        "usage",
++        details.usage.map(|usage| usage.as_raw()),
++    );
++    hex(&mut line, "image_usage", details.image_usage);
++    hex(&mut line, "linear_usage", details.linear_usage);
++    decimal(&mut line, "bytes_per_row", details.bytes_per_row);
++    match details.class {
++        Some(class) => {
++            let _ = write!(line, " class={}", class_name(class));
++        }
++        None => line.push_str(" class=-"),
++    }
++    decimal(&mut line, "origin", details.origin);
++    decimal(&mut line, "laid", details.laid);
++    decimal(&mut line, "explicit", details.explicit);
++    hex(&mut line, "handle", details.handle);
++    decimal(&mut line, "memory_type", details.memory_type);
++    decimal(&mut line, "chosen_memory_type", details.chosen_memory_type);
++    decimal(&mut line, "own", details.own);
++    address(&mut line, "base", details.base);
++    address(&mut line, "at", details.at);
++    address(
++        &mut line,
++        "place",
++        details
++            .base
++            .zip(details.at)
++            .and_then(|(base, at)| base.checked_add(at)),
++    );
++    decimal(&mut line, "block_len", details.block_len);
++    decimal(&mut line, "buffer_len", details.buffer_len);
++    decimal(&mut line, "import_len", details.import_len);
++    decimal(&mut line, "size", details.size);
++    decimal(&mut line, "alignment", details.alignment);
++    hex(&mut line, "memory_type_bits", details.memory_type_bits);
++    hex(&mut line, "dma_types", details.dma_types);
++    decimal(&mut line, "layout_offset", details.layout_offset);
++    decimal(&mut line, "layout_row_pitch", details.layout_row_pitch);
++    decimal(&mut line, "layout_size", details.layout_size);
++    decimal(&mut line, "asked_offset", details.asked_offset);
++    decimal(&mut line, "asked_row_pitch", details.asked_row_pitch);
++    decimal(&mut line, "texture_end", details.texture_end);
++    decimal(&mut line, "plane_end", details.plane_end);
++    decimal(&mut line, "allocation_end", details.allocation_end);
++    decimal(&mut line, "reach", details.reach);
++    decimal(&mut line, "restore_limit", details.restore_limit);
++    decimal(&mut line, "over_imports_live", details.over_imports_live);
++    decimal(&mut line, "over_imports_bound", details.over_imports_bound);
++    decimal(&mut line, "blocks_live", details.blocks_live);
++    decimal(&mut line, "allocations_max", details.allocations_max);
++    decimal(&mut line, "fd_spare", details.fd_spare);
++    line
++}
++
++/// Reports one refusal to `write` under `state`, bounded by [`MAX_LINES`] distinct kinds.
++fn report(
++    state: &mut State,
++    ctx: Ctx,
++    cause: OverCause,
++    details: &Details,
++    mut write: impl FnMut(&str),
++) {
++    if state.limited {
++        return;
++    }
++    let key = key(ctx, cause, details);
++    if state.keys.contains(&key) {
++        return;
++    }
++    if state.keys.len() < MAX_LINES {
++        state.keys.push(key);
++        write(&text(ctx, cause, details));
++    } else {
++        state.limited = true;
++        write(&format!(
++            "metal2vulkan: over refusal diagnostics limited to {MAX_LINES} kinds per process; \
++             later kinds are not written"
++        ));
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_refusal_line_names_site_attempt_and_every_field() {
++        let ctx = Ctx::at(Site::TextureFit).attempt(2);
++        let details = Details {
++            format: Some(PixelFormat::BGRA8Unorm),
++            format_vk: Some(44),
++            width: Some(1920),
++            height: Some(1080),
++            usage: Some(TextureUsage::SHADER_READ | TextureUsage::RENDER_TARGET),
++            image_usage: Some(0x1b),
++            linear_usage: Some(0x13),
++            bytes_per_row: Some(7_808),
++            class: Some(MemoryClass::Shared),
++            origin: Some("pool"),
++            laid: Some("own"),
++            explicit: Some("none"),
++            handle: Some(0x40),
++            memory_type: Some(3),
++            chosen_memory_type: Some(2),
++            own: Some(false),
++            base: Some(0x4000),
++            at: Some(0x2_0000),
++            block_len: Some(0x10_0000),
++            buffer_len: Some(0x8_0000),
++            import_len: Some(0x8_0000),
++            size: Some(0x7e_9000),
++            alignment: Some(4096),
++            memory_type_bits: Some(0x8),
++            dma_types: Some(0xc),
++            layout_offset: Some(0),
++            layout_row_pitch: Some(7_808),
++            layout_size: Some(0x7e_9000),
++            asked_offset: Some(0x4000),
++            asked_row_pitch: Some(7_808),
++            texture_end: Some(0x7f_0f00),
++            plane_end: Some(0x80_9000),
++            allocation_end: Some(0x80_9000),
++            reach: Some(0x7e_9000),
++            restore_limit: Some(0x7f_0000),
++            over_imports_live: Some(3),
++            over_imports_bound: Some(128),
++            blocks_live: Some(12),
++            allocations_max: Some(256),
++            fd_spare: Some(true),
++        };
++        let line = text(ctx, OverCause::Alignment, &details);
++        assert_eq!(
++            line,
++            "metal2vulkan: over refusal site=texture-fit attempt=2 cause=Alignment \
++             format=MTLPixelFormatBGRA8Unorm/80 format_vk=0x2c width=1920 height=1080 usage=0x5 \
++             image_usage=0x1b linear_usage=0x13 bytes_per_row=7808 class=shared origin=pool \
++             laid=own explicit=none handle=0x40 memory_type=3 chosen_memory_type=2 own=false \
++             base=0x4000 at=0x20000 place=0x24000 block_len=1048576 buffer_len=524288 \
++             import_len=524288 size=8294400 alignment=4096 memory_type_bits=0x8 dma_types=0xc \
++             layout_offset=0 layout_row_pitch=7808 layout_size=8294400 asked_offset=16384 \
++             asked_row_pitch=7808 texture_end=8326912 plane_end=8425472 \
++             allocation_end=8425472 reach=8294400 restore_limit=8323072 \
++             over_imports_live=3 over_imports_bound=128 blocks_live=12 allocations_max=256 \
++             fd_spare=true"
++        );
++    }
++
++    #[test]
++    fn unset_fields_print_dashes() {
++        let line = text(
++            Ctx::at(Site::DryCheck),
++            OverCause::Linear,
++            &Details::default(),
++        );
++        assert_eq!(
++            line,
++            "metal2vulkan: over refusal site=dry-check attempt=0 cause=Linear format=- \
++             format_vk=- width=- height=- usage=- image_usage=- linear_usage=- bytes_per_row=- \
++             class=- origin=- laid=- explicit=- handle=- memory_type=- chosen_memory_type=- \
++             own=- base=- at=- place=- block_len=- buffer_len=- import_len=- size=- alignment=- \
++             memory_type_bits=- dma_types=- layout_offset=- layout_row_pitch=- layout_size=- \
++             asked_offset=- asked_row_pitch=- texture_end=- plane_end=- allocation_end=- reach=- \
++             restore_limit=- over_imports_live=- over_imports_bound=- blocks_live=- \
++             allocations_max=- fd_spare=-"
++        );
++    }
++
++    #[test]
++    fn a_kind_is_written_once_and_the_limit_is_bounded() {
++        let ctx = Ctx::at(Site::TextureFit).attempt(1);
++        let mut details = Details::default();
++        let mut state = State::default();
++        let mut lines = Vec::new();
++        let emit = |state: &mut State, details: &Details, lines: &mut Vec<String>| {
++            report(state, ctx, OverCause::Alignment, details, |line| {
++                lines.push(line.to_string())
++            });
++        };
++        details.memory_type = Some(1);
++        emit(&mut state, &details, &mut lines);
++        emit(&mut state, &details, &mut lines);
++        assert_eq!(lines.len(), 1);
++        for memory_type in 2..=(MAX_LINES as u32 + 4) {
++            details.memory_type = Some(memory_type);
++            emit(&mut state, &details, &mut lines);
++        }
++        assert_eq!(lines.len(), MAX_LINES + 1);
++        assert!(
++            lines[MAX_LINES].contains("limited to 128 kinds"),
++            "{}",
++            lines[MAX_LINES]
++        );
++        assert_eq!(state.keys.len(), MAX_LINES);
++    }
++}
+diff --git a/crates/metal2vulkan-runtime/src/texture.rs b/crates/metal2vulkan-runtime/src/texture.rs
+index 1bbf2cf15cd542542c15cb7c047729498331c362..8306ccb1fd9c3c079983e78a6628942c1b7afad7 100644
+--- a/crates/metal2vulkan-runtime/src/texture.rs
++++ b/crates/metal2vulkan-runtime/src/texture.rs
+@@ -55,6 +55,7 @@ use crate::hazard::HeapId;
+ use crate::host_bytes::HostBytes;
+ use crate::memory::{self, Block, BlockId, MemoryClass, Own};
+ use crate::over::Span;
++use crate::over_diag::{self, Ctx, Details, Site as OverSite};
+ use crate::places::Place;
+ use crate::reaper::{Free, Job};
+ use crate::shadow::{self, Area};
+@@ -1442,9 +1443,17 @@ impl Image {
+         let (d, shape, plan) = &shadowing.made;
+         // SAFETY: the device is live, and the texture's plan checked the shadow's usage against
+         // its image format query for the shape (`plan`).
+-        let (image, backing, bytes, made_usage, _, _) =
+-            unsafe { make(core, d, shape, plan, Bind::Pooled) }
+-                .map_err(|unmade| unmade.error(d))?;
++        let (image, backing, bytes, made_usage, _, _) = unsafe {
++            make(
++                core,
++                d,
++                shape,
++                plan,
++                Bind::Pooled,
++                Ctx::at(OverSite::Shadow),
++            )
++        }
++        .map_err(|unmade| unmade.error(d))?;
+         core.counters.rise(Gauge::Shadows);
+         core.counters.rise_by(Gauge::ShadowBytes, bytes);
+         let made = Arc::new(Image {
+@@ -2362,7 +2371,17 @@ impl Device {
+     ) -> Result<Option<OverCause>, Error> {
+         let (shape, mut plan, usage) = self.prepare(d)?;
+         let core = self.core();
+-        let laid = match check_over(core, d, &shape, &mut plan, buffer, offset, bytes_per_row)? {
++        let mut check = OverCheck {
++            core,
++            d,
++            shape: &shape,
++            buffer,
++            offset,
++            bytes_per_row,
++            ctx: Ctx::at(OverSite::DryCheck),
++            details: over_details(core, d, &plan, buffer, offset, bytes_per_row),
++        };
++        let laid = match check_over(&mut check, &mut plan)? {
+             Ok(laid) => laid,
+             Err(cause) => return Ok(Some(cause)),
+         };
+@@ -2375,10 +2394,21 @@ impl Device {
+             (offset, bytes_per_row),
+             Some(laid),
+         );
+-        let fit = fit_linear(&mut plan, over.bind, |plan, bind| {
++        let fit_ctx = over_context(
++            core,
++            d,
++            &plan,
++            buffer,
++            offset,
++            bytes_per_row,
++            Some(laid),
++            over.bind,
++            OverSite::DryFit,
++        );
++        let fit = fit_linear(fit_ctx, &mut plan, over.bind, |plan, bind, ctx| {
+             // SAFETY: the device is live, and `plan` was checked against its image format query;
+             // the buffer's block is the device's.
+-            unsafe { in_place_fit(core, d, &shape, plan, bind) }
++            unsafe { in_place_fit(core, d, &shape, plan, bind, ctx) }
+         });
+         match fit {
+             Ok(()) => Ok(None),
+@@ -2457,7 +2487,9 @@ impl Device {
+                     _ => Bind::Pooled,
+                 };
+                 let zeroed = matches!(source, Source::Plain);
+-                Some(second_plane(core, &d, &shape, &second, bind, zeroed)?)
++                let ctx =
++                    Ctx::at(OverSite::SecondPlane).with_details(plan_details(core, &d, &second));
++                Some(second_plane(core, &d, &shape, &second, bind, zeroed, ctx)?)
+             }
+             None => None,
+         };
+@@ -2480,13 +2512,23 @@ impl Device {
+             Source::Over(.., unplaced) => *unplaced,
+             _ => Unplaced::Copy,
+         };
++        let mut fit_ctx = Ctx::at(OverSite::TextureFit).with_details(plan_details(core, &d, &plan));
+         let (named, first, home) = match &source {
+             Source::Plain | Source::Heap(..) | Source::HeapOwn(..) => {
+                 (None, vk::ImageLayout::UNDEFINED, plan.home())
+             }
+             Source::Over(buffer, offset, bytes_per_row, _) => {
+-                let checked =
+-                    check_over(core, &d, &shape, &mut plan, buffer, *offset, *bytes_per_row)?;
++                let mut check = OverCheck {
++                    core,
++                    d: &d,
++                    shape: &shape,
++                    buffer,
++                    offset: *offset,
++                    bytes_per_row: *bytes_per_row,
++                    ctx: Ctx::at(OverSite::TextureCheck),
++                    details: over_details(core, &d, &plan, buffer, *offset, *bytes_per_row),
++                };
++                let checked = check_over(&mut check, &mut plan)?;
+                 if let (Err(cause), Unplaced::Refuse) = (checked, unplaced) {
+                     return Err(Error::Refused(Refusal::TextureNotInPlace { cause }));
+                 }
+@@ -2558,6 +2600,17 @@ impl Device {
+                     (offset, bytes_per_row),
+                     laid,
+                 );
++                fit_ctx = over_context(
++                    core,
++                    &d,
++                    &plan,
++                    buffer,
++                    offset,
++                    bytes_per_row,
++                    laid,
++                    over.bind,
++                    OverSite::TextureFit,
++                );
+                 // The host reaches the image's memory too: general, from preinitialized, the
+                 // layout of bytes the host wrote. Over an import the image is made with the
+                 // import's handle, so undefined (`VUID-VkImageCreateInfo-pNext-01443`), and its
+@@ -2577,11 +2630,11 @@ impl Device {
+         };
+         // Where the linear image with the feedback usage does not lie as the texture's bytes do,
+         // the one without it may: a draw then reads it through its shadow (`Plan::linear_loop`).
+-        let mut made = fit_linear(&mut plan, bind, |plan, bind| {
++        let mut made = fit_linear(fit_ctx, &mut plan, bind, |plan, bind, ctx| {
+             // SAFETY: the device is live, and `plan` was checked against its image format query
+             // (a retry's without the usages its query was asked with first); a heap's or a
+             // buffer's block is the device's, and the texture holds it.
+-            unsafe { make(core, &d, &shape, plan, bind) }
++            unsafe { make(core, &d, &shape, plan, bind, ctx) }
+         });
+         // Where the device's linear image does not take the texture's layout, an image of its own
+         // that the submissions copy the bytes into and back, or, asked in place alone, none.
+@@ -2593,8 +2646,11 @@ impl Device {
+             (first, home) = (vk::ImageLayout::UNDEFINED, plan.home());
+             block = None;
+             acquired = None;
++            let mut copy_details = fit_ctx.details;
++            refresh_plan(&mut copy_details, &plan);
++            let copy_ctx = Ctx::at(OverSite::TextureCopy).with_details(copy_details);
+             // SAFETY: as above.
+-            made = unsafe { make(core, &d, &shape, &plan, Bind::Pooled) };
++            made = unsafe { make(core, &d, &shape, &plan, Bind::Pooled, copy_ctx) };
+         }
+         let (image, backing, bytes, made_usage, sampled, storage) =
+             made.map_err(|unmade| unmade.error(&d))?;
+@@ -3451,6 +3507,332 @@ fn slices(d: &TextureDescriptor) -> u32 {
+     }
+ }
+ 
++/// The origin a refusal line gives the block `buffer`'s held memory is in, where it is not a
++/// Managed buffer's device copy: the pool, or an import, export, surface or sparse chunk the
++/// consumer brought.
++fn origin_name(block: &memory::Block) -> &'static str {
++    match block.memory.own {
++        None => "pool",
++        Some(Own::Import { .. }) => "import",
++        Some(Own::Export { .. }) => "export",
++        Some(Own::Surface { .. }) => "surface",
++        #[cfg(unix)]
++        Some(Own::Sparse { .. } | Own::Chunk) => "sparse",
++    }
++}
++
++/// The name a refusal line gives `laid`.
++fn laid_name(laid: Laid) -> &'static str {
++    match laid {
++        Laid::Own => "own",
++        Laid::DmaBuf { .. } => "dma-buf",
++        Laid::HostMemory { .. } => "host",
++    }
++}
++
++/// The name a refusal line gives `explicit`.
++fn explicit_name(explicit: Explicit) -> &'static str {
++    match explicit {
++        Explicit::None => "none",
++        Explicit::InBlock => "in-block",
++        Explicit::DmaBuf(_) => "dma-buf",
++    }
++}
++
++/// The refusal facts a texture of `d` and `plan` over `buffer` at `offset`, rows `bytes_per_row`
++/// apart, carries before its place is chosen ([`check_over`]).
++fn over_details(
++    core: &Core,
++    d: &TextureDescriptor,
++    plan: &Plan,
++    buffer: &Buffer,
++    offset: u64,
++    bytes_per_row: u64,
++) -> Details {
++    let (block, copy) = buffer.held();
++    let memory = match copy {
++        Some(copy) => copy.memory(),
++        None => &block.memory,
++    };
++    let at = match copy {
++        Some(copy) => copy.offset() + offset,
++        None => buffer.offset() + offset,
++    };
++    let origin = match copy {
++        Some(_) => "copy",
++        None => origin_name(block),
++    };
++    let texture_end = over_texel(d, plan).ok().and_then(|texel| {
++        let row = u64::from(d.width).checked_mul(texel)?;
++        let rows = u64::from(d.height - 1).checked_mul(bytes_per_row)?;
++        rows.checked_add(row)?.checked_add(offset)
++    });
++    Details {
++        format: Some(d.pixel_format),
++        format_vk: Some(plan.format.as_raw() as u32),
++        width: Some(d.width),
++        height: Some(d.height),
++        usage: Some(d.usage),
++        image_usage: Some(plan.image_usage().as_raw()),
++        linear_usage: Some(plan.linear_usage().as_raw()),
++        bytes_per_row: Some(bytes_per_row),
++        class: Some(memory.class),
++        origin: Some(origin),
++        explicit: Some("none"),
++        chosen_memory_type: Some(core.memory_type(memory.class)),
++        memory_type: Some(core.memory_type(memory.class)),
++        base: Some(memory.base()),
++        at: Some(at),
++        block_len: Some(memory.len),
++        buffer_len: Some(buffer.length()),
++        texture_end,
++        over_imports_live: Some(core.counters.live(Gauge::OverImports)),
++        over_imports_bound: Some(over_import_bound(core)),
++        blocks_live: Some(core.counters.live(Gauge::Blocks)),
++        allocations_max: Some(u64::from(over_import_max(core))),
++        ..Details::default()
++    }
++}
++
++/// Fills `details` with the plan's current image and linear usage.
++fn refresh_plan(details: &mut Details, plan: &Plan) {
++    details.image_usage = Some(plan.image_usage().as_raw());
++    details.linear_usage = Some(plan.linear_usage().as_raw());
++}
++
++/// Fills `details` with the plan's format, extent, usage and current image and linear usage.
++fn fill_plan(details: &mut Details, d: &TextureDescriptor, plan: &Plan) {
++    details.format = Some(d.pixel_format);
++    details.format_vk = Some(plan.format.as_raw() as u32);
++    details.width = Some(d.width);
++    details.height = Some(d.height);
++    details.usage = Some(d.usage);
++    refresh_plan(details, plan);
++}
++
++/// The refusal facts of a texture of `d` and `plan` without a place or buffer.
++fn plan_details(core: &Core, d: &TextureDescriptor, plan: &Plan) -> Details {
++    let mut details = Details::default();
++    fill_plan(&mut details, d, plan);
++    live_fields(core, &mut details);
++    details
++}
++
++/// The refusal facts of a texture of `d` and `plan` over `buffer` at `offset`, rows
++/// `bytes_per_row` apart, after [`check_over`] chose `laid` and [`over_bind`] laid it as `bind`
++/// at `site`; the checker's own facts are [`over_details`].
++fn over_context(
++    core: &Core,
++    d: &TextureDescriptor,
++    plan: &Plan,
++    buffer: &Buffer,
++    offset: u64,
++    bytes_per_row: u64,
++    laid: Option<Laid>,
++    bind: Bind,
++    site: OverSite,
++) -> Ctx {
++    let mut details = over_details(core, d, plan, buffer, offset, bytes_per_row);
++    refresh_plan(&mut details, plan);
++    if let Some(laid) = laid {
++        laid_fields(&mut details, laid);
++    }
++    bind_fields(&mut details, bind, laid);
++    Ctx::at(site).with_details(details)
++}
++
++/// Fills `details` with the place and memory `bind` names and `laid` where given.
++fn bind_fields(details: &mut Details, bind: Bind, laid: Option<Laid>) {
++    let Bind::InPlace {
++        base,
++        memory_type,
++        handle,
++        block_len,
++        at,
++        bytes_per_row,
++        reach,
++        restore_limit,
++        explicit,
++        ..
++    } = bind
++    else {
++        return;
++    };
++    details.base = Some(base);
++    details.at = Some(at);
++    details.block_len = Some(block_len);
++    details.bytes_per_row = Some(bytes_per_row);
++    details.memory_type = Some(memory_type);
++    details.handle = handle.map(|handle| handle.as_raw());
++    details.reach = reach;
++    details.restore_limit = restore_limit;
++    details.explicit = Some(explicit_name(explicit));
++    if let Some(laid) = laid {
++        details.laid = Some(laid_name(laid));
++    }
++}
++
++/// Fills `details` with what [`check_over`] chose of `laid`: its name, handle, memory type and
++/// the explicit binding [`over_bind`] makes of it.
++fn laid_fields(details: &mut Details, laid: Laid) {
++    details.laid = Some(laid_name(laid));
++    details.handle = laid.handle().map(|handle| handle.as_raw());
++    if let Laid::DmaBuf { memory_type, .. } | Laid::HostMemory { memory_type, .. } = laid {
++        details.memory_type = Some(memory_type);
++    }
++    details.explicit = Some(match laid {
++        Laid::DmaBuf { explicit: true, .. } => "dma-buf",
++        Laid::HostMemory { explicit: true, .. } => "in-block",
++        _ => "none",
++    });
++}
++
++/// Fills `details` with `requirements`' size, alignment and memory type bits.
++fn requirement_fields(details: &mut Details, requirements: &vk::MemoryRequirements) {
++    details.size = Some(requirements.size);
++    details.alignment = Some(requirements.alignment);
++    details.memory_type_bits = Some(requirements.memory_type_bits);
++}
++
++/// Fills `details` with the subresource `laid` the driver made.
++fn layout_fields(details: &mut Details, laid: &vk::SubresourceLayout) {
++    details.layout_offset = Some(laid.offset);
++    details.layout_row_pitch = Some(laid.row_pitch);
++    details.layout_size = Some(laid.size);
++}
++
++/// Fills `details` with the explicit plane `bind` asks of the driver, where it asks one.
++fn asked_fields(details: &mut Details, bind: Bind) {
++    if let Some([asked]) = explicit_planes(bind) {
++        details.asked_offset = Some(asked.offset);
++        details.asked_row_pitch = Some(asked.row_pitch);
++    }
++}
++
++/// Fills `details` with the live over imports, blocks and allocation bound.
++fn live_fields(core: &Core, details: &mut Details) {
++    details.over_imports_live = Some(core.counters.live(Gauge::OverImports));
++    details.over_imports_bound = Some(over_import_bound(core));
++    details.blocks_live = Some(core.counters.live(Gauge::Blocks));
++    details.allocations_max = Some(u64::from(over_import_max(core)));
++}
++
++/// Fills the refusal's required-size end in its block (`allocation_end`) and its explicit plane's
++/// row end in its allocation (`plane_end`).
++fn end_fields(details: &mut Details, requirements: &vk::MemoryRequirements) {
++    details.allocation_end = details.at.and_then(|at| at.checked_add(requirements.size));
++    details.plane_end = details
++        .base
++        .zip(details.at)
++        .and_then(|(base, at)| base.checked_add(at))
++        .zip(details.height.map(u64::from))
++        .and_then(|(place, height)| {
++            details
++                .bytes_per_row
++                .and_then(|bytes_per_row| height.checked_mul(bytes_per_row))
++                .and_then(|rows| place.checked_add(rows))
++        });
++}
++
++/// Reports an explicit `DRM_FORMAT_MOD_LINEAR` image plane refusal of `cause` at `ctx` with the
++/// plane `laid` the driver made, where one was made, and the plane asked.
++fn report_plane_layout(
++    ctx: Ctx,
++    bind: Bind,
++    laid: Option<&vk::SubresourceLayout>,
++    cause: PlaneLayoutCause,
++) {
++    let mut details = ctx.details;
++    bind_fields(&mut details, bind, None);
++    asked_fields(&mut details, bind);
++    if let Some(laid) = laid {
++        layout_fields(&mut details, laid);
++    }
++    details.plane_end = details
++        .base
++        .zip(details.at)
++        .and_then(|(base, at)| base.checked_add(at))
++        .zip(details.height.map(u64::from))
++        .and_then(|(place, height)| {
++            details
++                .bytes_per_row
++                .and_then(|bytes_per_row| height.checked_mul(bytes_per_row))
++                .and_then(|rows| place.checked_add(rows))
++        });
++    over_diag::refusal(ctx, OverCause::PlaneLayout(cause), &details);
++}
++
++/// Reports a fit refusal of `cause` at `ctx` with the `requirements` it compared against, `own`
++/// where whether an allocation of its own is required is known, `bind` and the plane `laid` the
++/// device laid where one was laid.
++fn report_fit(
++    core: &Core,
++    ctx: Ctx,
++    laid: Option<&vk::SubresourceLayout>,
++    requirements: &vk::MemoryRequirements,
++    own: Option<bool>,
++    bind: Bind,
++    cause: OverCause,
++) {
++    let mut details = ctx.details;
++    bind_fields(&mut details, bind, None);
++    asked_fields(&mut details, bind);
++    requirement_fields(&mut details, requirements);
++    if let Some(laid) = laid {
++        layout_fields(&mut details, laid);
++    }
++    if let Some(own) = own {
++        details.own = Some(own);
++    }
++    end_fields(&mut details, requirements);
++    live_fields(core, &mut details);
++    over_diag::refusal(ctx, cause, &details);
++}
++
++/// The facts an explicit dma-buf image's own import refusal carries: its plane `laid` where the
++/// device laid one, `bind`, image `requirements`, `memory_type`, the dma-buf's import `len`, the
++/// dma-buf's memory type bits `dma` where queried and whether an fd was to spare (`fd_spare`).
++struct ImportFacts<'a> {
++    laid: Option<&'a vk::SubresourceLayout>,
++    bind: Bind,
++    requirements: &'a vk::MemoryRequirements,
++    memory_type: u32,
++    len: u64,
++    dma: Option<u32>,
++    fd_spare: Option<bool>,
++}
++
++/// Reports an explicit dma-buf image's own import refusal of `cause` at `ctx`, with `facts`.
++fn report_import(core: &Core, ctx: Ctx, cause: OverCause, facts: ImportFacts<'_>) {
++    let mut details = ctx.details;
++    bind_fields(&mut details, facts.bind, None);
++    asked_fields(&mut details, facts.bind);
++    requirement_fields(&mut details, facts.requirements);
++    if let Some(laid) = facts.laid {
++        layout_fields(&mut details, laid);
++    }
++    details.memory_type = Some(facts.memory_type);
++    details.import_len = Some(facts.len);
++    details.dma_types = facts.dma;
++    details.fd_spare = facts.fd_spare;
++    end_fields(&mut details, facts.requirements);
++    live_fields(core, &mut details);
++    over_diag::refusal(ctx, cause, &details);
++}
++
++/// A check of a texture over a buffer ([`check_over`]): its descriptor, shape, buffer and place,
++/// the refusal context, and the facts its report carries.
++struct OverCheck<'a> {
++    core: &'a Core,
++    d: &'a TextureDescriptor,
++    shape: &'a Shape,
++    buffer: &'a Buffer,
++    offset: u64,
++    bytes_per_row: u64,
++    ctx: Ctx,
++    details: Details,
++}
++
+ /// Checks a texture over `buffer` at `offset`, rows `bytes_per_row` apart: rows a whole number of
+ /// texels apart and at least a row, an offset a whole number of texels in, and every texel
+ /// inside the buffer; and that the runtime makes it: 2D of one level, sample and slice, of a color
+@@ -3463,16 +3845,18 @@ fn slices(d: &TextureDescriptor) -> u32 {
+ /// extended for its views' storage (`Plan::extended`), extended too. Where the texture is the
+ /// counted copy, why ([`OverCause`]). Where it lies in place in a block of the runtime's own,
+ /// whether its linear image takes the colour attachment usage for a pass's resolves
+-/// (`Plan::linear_resolves`).
+-fn check_over(
+-    core: &Core,
+-    d: &TextureDescriptor,
+-    shape: &Shape,
+-    plan: &mut Plan,
+-    buffer: &Buffer,
+-    offset: u64,
+-    bytes_per_row: u64,
+-) -> Result<Result<Laid, OverCause>, Error> {
++/// (`Plan::linear_resolves`). A refusal is reported under the check's context with the numbers it
++/// compared.
++fn check_over(over: &mut OverCheck<'_>, plan: &mut Plan) -> Result<Result<Laid, OverCause>, Error> {
++    let core = over.core;
++    let d = over.d;
++    let shape = over.shape;
++    let buffer = over.buffer;
++    let offset = over.offset;
++    let bytes_per_row = over.bytes_per_row;
++    let ctx = over.ctx;
++    let details = &mut over.details;
++    let usage = usage_taken(d);
+     let gap = || {
+         Error::Unsupported(Gap::TextureOverBuffer {
+             pixel_format: d.pixel_format,
+@@ -3484,6 +3868,7 @@ fn check_over(
+         .checked_mul(bytes_per_row)
+         .and_then(|span| span.checked_add(row))
+         .and_then(|span| span.checked_add(offset));
++    details.texture_end = end;
+     let laid = bytes_per_row.is_multiple_of(texel)
+         && bytes_per_row >= row
+         && offset.is_multiple_of(texel)
+@@ -3541,9 +3926,21 @@ fn check_over(
+             memory_type,
+             explicit: false,
+         },
+-        (None, Some(own)) => return Ok(Err(memory_cause(own))),
++        (None, Some(own)) => {
++            let cause = memory_cause(own);
++            refresh_plan(details, plan);
++            if let Own::Import { memory_type, .. } = own {
++                details.memory_type = Some(memory_type);
++            }
++            over_diag::refusal(ctx, cause, details);
++            return Ok(Err(cause));
++        }
+     };
+     let spilled = copy.is_none() && block.memory.spilled();
++    let rows = u64::from(d.height) * bytes_per_row;
++    let buffer_tail = buffer.length() - offset;
++    let reach = render_reach(rows, buffer_tail);
++    let restore_limit = matches!(base, Laid::HostMemory { .. }).then_some(buffer_tail);
+     let fits = |max: Option<vk::Extent3D>| {
+         max.is_some_and(|max| d.width <= max.width && d.height <= max.height)
+     };
+@@ -3603,6 +4000,13 @@ fn check_over(
+         |laid: Laid| matches!(laid, Laid::DmaBuf { explicit: true, .. }) && !holds_dma_buf(block);
+     let (laid, extent, features) = route(plan);
+     let (linear, _) = tiling_features(core, laid, plan.format);
++    let fill_laid = |details: &mut Details, plan: &Plan, laid: Laid| {
++        refresh_plan(details, plan);
++        laid_fields(details, laid);
++        details.reach =
++            (usage.contains(TextureUsage::RENDER_TARGET) || plan.linear_resolves).then_some(reach);
++        details.restore_limit = restore_limit;
++    };
+     // An extended plan whose in-place image the device makes plain but not extended (its linear
+     // image, or over a dma-buf the explicit one) is the counted copy, whose optimal image the
+     // plan's query made extended (`plan`), so that a write through the view it is extended for
+@@ -3612,13 +4016,20 @@ fn check_over(
+         extent && features && !spent(laid)
+     };
+     if plan.extended && !(extent && features) && plain(&plan.unextended()) {
+-        return Ok(Err(match spilled {
++        let cause = match spilled {
+             true => OverCause::Spilled,
+             false => OverCause::ViewStorage,
+-        }));
++        };
++        fill_laid(details, plan, laid);
++        over_diag::refusal(ctx, cause, details);
++        return Ok(Err(cause));
+     }
+     if !spilled && spent(laid) {
+-        return Ok(Err(OverCause::Allocations));
++        let cause = OverCause::Allocations;
++        fill_laid(details, plan, laid);
++        details.fd_spare = Some(false);
++        over_diag::refusal(ctx, cause, details);
++        return Ok(Err(cause));
+     }
+     // In place in a block of the runtime's own, its linear image takes the colour attachment
+     // usage where the plan resolves, its tiling's features hold the attachment and the query
+@@ -3647,20 +4058,26 @@ fn check_over(
+         plan.linear_inputs = true;
+         plan.linear_inputs = fits(laid_extent(core, shape, plan, laid));
+     }
+-    Ok(if spilled {
+-        Err(OverCause::Spilled)
++    let cause = if spilled {
++        Some(OverCause::Spilled)
+     } else if !extent {
+         // An import's linear image is asked of its external query for the handle.
+-        Err(match laid {
++        Some(match laid {
+             Laid::DmaBuf { .. } => OverCause::DmaBuf,
+             Laid::HostMemory { .. } => OverCause::HostMemory,
+             Laid::Own => OverCause::Linear,
+         })
+     } else if !features {
+-        Err(OverCause::LinearFeatures)
++        Some(OverCause::LinearFeatures)
+     } else {
+-        Ok(laid)
+-    })
++        None
++    };
++    fill_laid(details, plan, laid);
++    if let Some(cause) = cause {
++        over_diag::refusal(ctx, cause, details);
++        return Ok(Err(cause));
++    }
++    Ok(Ok(laid))
+ }
+ 
+ /// Whether a linear image of `plan` keeps, in each format it lists for its views (its own where
+@@ -5178,10 +5595,15 @@ unsafe fn make(
+     shape: &Shape,
+     plan: &Plan,
+     bind: Bind,
++    ctx: Ctx,
+ ) -> Result<Objects, Unmade> {
++    let mut ctx = ctx;
++    fill_plan(&mut ctx.details, d, plan);
++    bind_fields(&mut ctx.details, bind, None);
++    live_fields(core, &mut ctx.details);
+     let mut made = Made::default();
+     // SAFETY: the caller's contract; what was made is destroyed where a later step fails.
+-    let objects = unsafe { made.make(core, d, shape, plan, bind) };
++    let objects = unsafe { made.make(core, d, shape, plan, bind, ctx) };
+     if objects.is_err() {
+         // SAFETY: nothing else holds what was made: no descriptor and no command names it.
+         unsafe { made.destroy(core) };
+@@ -5224,6 +5646,7 @@ fn second_plane(
+     plan: &Plan,
+     bind: Bind,
+     zeroed: bool,
++    ctx: Ctx,
+ ) -> Result<Arc<Image>, Error> {
+     let format = plan.format;
+     let query = crate::facts::ImageQuery {
+@@ -5243,7 +5666,7 @@ fn second_plane(
+     // SAFETY: the device is live, and its image format query makes the plan's image over the
+     // shape.
+     let (image, backing, bytes, made_usage, sampled, _) =
+-        unsafe { make(core, d, shape, plan, bind) }.map_err(|unmade| unmade.error(d))?;
++        unsafe { make(core, d, shape, plan, bind, ctx) }.map_err(|unmade| unmade.error(d))?;
+     core.counters.rise(Gauge::Textures);
+     let plane = Arc::new(Image {
+         core: Arc::clone(core),
+@@ -5289,22 +5712,30 @@ fn linear_input_usage(usage: vk::ImageUsageFlags, inputs: bool) -> vk::ImageUsag
+ /// Retry a linear image without optional attachment usages before copying. A resolve-only
+ /// attachment can use a separate image (`Resolving`), leaving the original sampled in place.
+ fn fit_linear<T>(
++    ctx: Ctx,
+     plan: &mut Plan,
+     mut bind: Bind,
+-    mut attempt: impl FnMut(&Plan, Bind) -> Result<T, Unmade>,
++    mut attempt: impl FnMut(&Plan, Bind, Ctx) -> Result<T, Unmade>,
+ ) -> Result<T, Unmade> {
+-    let mut made = attempt(plan, bind);
++    let mut tries = 0u8;
++    let mut next = |plan: &Plan, bind: Bind| {
++        tries += 1;
++        let mut run = ctx.attempt(tries);
++        refresh_plan(&mut run.details, plan);
++        attempt(plan, bind, run)
++    };
++    let mut made = next(plan, bind);
+     if matches!(made, Err(Unmade::Unfit(_))) && (plan.linear_loop || plan.linear_inputs) {
+         plan.linear_loop = false;
+         plan.linear_inputs = false;
+-        made = attempt(plan, bind);
++        made = next(plan, bind);
+     }
+     if matches!(made, Err(Unmade::Unfit(_))) && plan.linear_resolves {
+         plan.linear_resolves = false;
+         if let Bind::InPlace { reach, .. } = &mut bind {
+             *reach = None;
+         }
+-        made = attempt(plan, bind);
++        made = next(plan, bind);
+     }
+     made
+ }
+@@ -5336,18 +5767,20 @@ fn linear_info<'a>(
+ /// texture's bytes do, with its memory `requirements` and an allocation of its own required
+ /// (`own`): its rows at another pitch, a render target's subresource past its reach, its place off
+ /// its memory alignment, or its other memory requirements (another memory type, an allocation of
+-/// its own, a size past the block); `None` where it lies there.
++/// its own, a size past the block); `None` where it lies there. A refusal is reported at `ctx`.
+ ///
+ /// # Safety
+ ///
+ /// `image` is the device's, linear, of one level and layer of a color format.
+ unsafe fn unfit(
+-    device: &ash::Device,
++    core: &Core,
+     image: vk::Image,
+     requirements: &vk::MemoryRequirements,
+     own: bool,
+     bind: Bind,
++    ctx: Ctx,
+ ) -> Option<OverCause> {
++    let device = &core.device;
+     let Bind::InPlace {
+         base,
+         memory_type,
+@@ -5374,7 +5807,7 @@ unsafe fn unfit(
+             .checked_add(requirements.size)
+             .is_some_and(|end| end <= block_len)
+         && restore_limit.is_none_or(|limit| requirements.size <= limit);
+-    if layout.offset != 0 || layout.row_pitch != bytes_per_row {
++    let cause = if layout.offset != 0 || layout.row_pitch != bytes_per_row {
+         Some(OverCause::Pitch)
+     } else if !in_reach(layout.size.max(requirements.size), reach) {
+         Some(OverCause::RenderReach)
+@@ -5384,7 +5817,19 @@ unsafe fn unfit(
+         Some(OverCause::ImageMemory)
+     } else {
+         None
++    };
++    if let Some(cause) = cause {
++        report_fit(
++            core,
++            ctx,
++            Some(&layout),
++            requirements,
++            Some(own),
++            bind,
++            cause,
++        );
+     }
++    cause
+ }
+ 
+ /// Why the device's linear image of `bind`, a [`Bind::InPlace`], does not lie as the texture's
+@@ -5400,6 +5845,7 @@ unsafe fn in_place_fit(
+     shape: &Shape,
+     plan: &Plan,
+     bind: Bind,
++    ctx: Ctx,
+ ) -> Result<(), Unmade> {
+     let Bind::InPlace {
+         handle, explicit, ..
+@@ -5410,7 +5856,7 @@ unsafe fn in_place_fit(
+     match explicit {
+         Explicit::DmaBuf(fd) => {
+             // SAFETY: the caller's contract.
+-            return unsafe { explicit_fit(core, d, shape, plan, bind, fd) };
++            return unsafe { explicit_fit(core, d, shape, plan, bind, fd, ctx) };
+         }
+         Explicit::InBlock => {
+             let device = &core.device;
+@@ -5428,7 +5874,7 @@ unsafe fn in_place_fit(
+                 &mut explicit_ci,
+             );
+             // SAFETY: the caller's contract: the device's queries offer the modifier's image.
+-            let (image, laid) = unsafe { explicit_image(core, &info, bind) }?;
++            let (image, laid) = unsafe { explicit_image(core, &info, bind, ctx) }?;
+             let mut dedicated = vk::MemoryDedicatedRequirements::default();
+             let mut needs = vk::MemoryRequirements2::default().push_next(&mut dedicated);
+             let of = vk::ImageMemoryRequirementsInfo2::default().image(image);
+@@ -5440,7 +5886,18 @@ unsafe fn in_place_fit(
+             // SAFETY: nothing else holds the image, which is bound to nothing.
+             unsafe { device.destroy_image(image, None) };
+             return match cause {
+-                Some(cause) => Err(Unmade::Unfit(cause)),
++                Some(cause) => {
++                    report_fit(
++                        core,
++                        ctx,
++                        Some(&laid),
++                        &requirements,
++                        Some(own),
++                        bind,
++                        cause,
++                    );
++                    Err(Unmade::Unfit(cause))
++                }
+                 None => Ok(()),
+             };
+         }
+@@ -5467,7 +5924,7 @@ unsafe fn in_place_fit(
+     let own = dedicated.requires_dedicated_allocation != vk::FALSE;
+     // SAFETY: the image is the device's, linear, of one level and layer of a color format (a
+     // texture over a buffer's, `over_texel`).
+-    let cause = unsafe { unfit(device, image, &requirements, own, bind) };
++    let cause = unsafe { unfit(core, image, &requirements, own, bind, ctx) };
+     // SAFETY: nothing else holds the image, which is bound to nothing.
+     unsafe { device.destroy_image(image, None) };
+     match cause {
+@@ -5634,8 +6091,8 @@ unsafe fn explicit_image(
+     core: &Core,
+     info: &vk::ImageCreateInfo,
+     bind: Bind,
++    ctx: Ctx,
+ ) -> Result<(vk::Image, vk::SubresourceLayout), Unmade> {
+-    let unfit = |cause| Err(Unmade::Unfit(OverCause::PlaneLayout(cause)));
+     let asked = explicit_planes(bind);
+     if let Bind::InPlace {
+         explicit: Explicit::DmaBuf(_),
+@@ -5650,7 +6107,9 @@ unsafe fn explicit_image(
+             .and_then(|rows| rows.checked_add(base))
+             .and_then(|rows| rows.checked_add(at));
+         if !end.is_some_and(|end| end <= block_len) {
+-            return unfit(PlaneLayoutCause::PastDmaBuf);
++            let cause = PlaneLayoutCause::PastDmaBuf;
++            report_plane_layout(ctx, bind, None, cause);
++            return Err(Unmade::Unfit(OverCause::PlaneLayout(cause)));
+         }
+     }
+     // SAFETY: the caller's contract.
+@@ -5667,7 +6126,9 @@ unsafe fn explicit_image(
+     let image = match made {
+         Ok(image) => image,
+         Err(vk::Result::ERROR_INVALID_DRM_FORMAT_MODIFIER_PLANE_LAYOUT_EXT) => {
+-            return unfit(PlaneLayoutCause::Refused);
++            let cause = PlaneLayoutCause::Refused;
++            report_plane_layout(ctx, bind, None, cause);
++            return Err(Unmade::Unfit(OverCause::PlaneLayout(cause)));
+         }
+         Err(result) => return Err(Error::vulkan("vkCreateImage")(result).into()),
+     };
+@@ -5704,7 +6165,9 @@ unsafe fn explicit_image(
+     if !as_asked {
+         // SAFETY: nothing else holds the image, which is bound to nothing.
+         unsafe { core.device.destroy_image(image, None) };
+-        return unfit(PlaneLayoutCause::Moved);
++        let cause = PlaneLayoutCause::Moved;
++        report_plane_layout(ctx, bind, Some(&laid), cause);
++        return Err(Unmade::Unfit(OverCause::PlaneLayout(cause)));
+     }
+     Ok((image, laid))
+ }
+@@ -5729,8 +6192,14 @@ unsafe fn explicit_fit(
+     plan: &Plan,
+     bind: Bind,
+     fd: i32,
++    ctx: Ctx,
+ ) -> Result<(), Unmade> {
+-    let Bind::InPlace { block_len, .. } = bind else {
++    let Bind::InPlace {
++        block_len,
++        memory_type,
++        ..
++    } = bind
++    else {
+         return Ok(());
+     };
+     let device = &core.device;
+@@ -5747,7 +6216,7 @@ unsafe fn explicit_fit(
+         &mut explicit,
+     );
+     // SAFETY: the caller's contract: the device's queries offer the modifier's image.
+-    let (image, laid) = unsafe { explicit_image(core, &info, bind) }?;
++    let (image, laid) = unsafe { explicit_image(core, &info, bind, ctx) }?;
+     // SAFETY: the image is the device's.
+     let requirements = unsafe { device.get_image_memory_requirements(image) };
+     let past = explicit_past_reach(&laid, &requirements, bind);
+@@ -5759,13 +6228,57 @@ unsafe fn explicit_fit(
+     let bound = counters.live(Gauge::OverImports) >= over_import_bound(core)
+         || counters.live(Gauge::Blocks) >= max;
+     if past {
++        report_fit(
++            core,
++            ctx,
++            Some(&laid),
++            &requirements,
++            None,
++            bind,
++            OverCause::RenderReach,
++        );
+         Err(Unmade::Unfit(OverCause::RenderReach))
+     } else if requirements.size > block_len || types & requirements.memory_type_bits == 0 {
++        report_import(
++            core,
++            ctx,
++            OverCause::ImageMemory,
++            ImportFacts {
++                laid: Some(&laid),
++                bind,
++                requirements: &requirements,
++                memory_type,
++                len: block_len,
++                dma: Some(types),
++                fd_spare: None,
++            },
++        );
+         Err(Unmade::Unfit(OverCause::ImageMemory))
+-    } else if bound || !spares_fd(core, fd) {
+-        Err(Unmade::Unfit(OverCause::Allocations))
+     } else {
+-        Ok(())
++        let spare = if bound {
++            None
++        } else {
++            Some(spares_fd(core, fd))
++        };
++        if bound || spare == Some(false) {
++            report_import(
++                core,
++                ctx,
++                OverCause::Allocations,
++                ImportFacts {
++                    laid: Some(&laid),
++                    bind,
++                    requirements: &requirements,
++                    memory_type,
++                    len: block_len,
++                    dma: Some(types),
++                    fd_spare: spare,
++                },
++            );
++            Err(Unmade::Unfit(OverCause::Allocations))
++        } else {
++            Ok(())
++        }
+     }
+ }
+ 
+@@ -5836,28 +6349,54 @@ unsafe fn explicit_import(
+     len: u64,
+     memory_type: u32,
+     requirements: &vk::MemoryRequirements,
++    ctx: Ctx,
++    bind: Bind,
++    laid: Option<&vk::SubresourceLayout>,
+ ) -> Result<vk::DeviceMemory, Unmade> {
+     #[cfg(unix)]
+     {
+         use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd};
++        let report = |cause, dma, fd_spare| {
++            report_import(
++                core,
++                ctx,
++                cause,
++                ImportFacts {
++                    laid,
++                    bind,
++                    requirements,
++                    memory_type,
++                    len,
++                    dma,
++                    fd_spare,
++                },
++            );
++        };
+         if requirements.size > len {
++            report(OverCause::ImageMemory, None, None);
+             return Err(Unmade::Unfit(OverCause::ImageMemory));
+         }
+-        let bits = dma_buf_types(core, fd)? & requirements.memory_type_bits;
++        let types = dma_buf_types(core, fd)?;
++        let bits = types & requirements.memory_type_bits;
+         let index = match bits & (1 << memory_type) {
+-            _ if bits == 0 => return Err(Unmade::Unfit(OverCause::ImageMemory)),
++            _ if bits == 0 => {
++                report(OverCause::ImageMemory, Some(types), None);
++                return Err(Unmade::Unfit(OverCause::ImageMemory));
++            }
+             0 => bits.trailing_zeros(),
+             _ => memory_type,
+         };
+         // The over imports' bound, risen to before the import and fallen again where it fails.
+         let counters = &core.counters;
+         if !counters.rise_below(Gauge::OverImports, over_import_bound(core)) {
++            report(OverCause::Allocations, Some(types), None);
+             return Err(Unmade::Unfit(OverCause::Allocations));
+         }
+         // SAFETY: the block that holds `fd` holds it open (the caller's contract).
+         let borrowed = unsafe { BorrowedFd::borrow_raw(fd) };
+         let Some(duplicate) = crate::import::duplicate(core, borrowed) else {
+             counters.fall(Gauge::OverImports);
++            report(OverCause::Allocations, Some(types), Some(false));
+             return Err(Unmade::Unfit(OverCause::Allocations));
+         };
+         let identity = crate::import::identity(duplicate.as_raw_fd());
+@@ -5889,6 +6428,7 @@ unsafe fn explicit_import(
+                 }
+                 Err(match error {
+                     Error::Limit(Limit::MemoryAllocations { .. }) => {
++                        report(OverCause::Allocations, Some(types), Some(true));
+                         Unmade::Unfit(OverCause::Allocations)
+                     }
+                     error => Unmade::Failed(error),
+@@ -5898,7 +6438,21 @@ unsafe fn explicit_import(
+     }
+     #[cfg(not(unix))]
+     {
+-        let _ = (core, image, fd, len, memory_type, requirements);
++        let _ = (image, fd);
++        report_import(
++            core,
++            ctx,
++            OverCause::DmaBuf,
++            ImportFacts {
++                laid,
++                bind,
++                requirements,
++                memory_type,
++                len,
++                dma: None,
++                fd_spare: None,
++            },
++        );
+         Err(Unmade::Unfit(OverCause::DmaBuf))
+     }
+ }
+@@ -6319,6 +6873,7 @@ impl Made {
+         shape: &Shape,
+         plan: &Plan,
+         bind: Bind,
++        ctx: Ctx,
+     ) -> Result<Objects, Unmade> {
+         let device = &core.device;
+         let mut list = plan.format_list();
+@@ -6369,7 +6924,7 @@ impl Made {
+         let (image, laid) = match planes {
+             // SAFETY: the caller's contract: the device's queries offer the modifier's image; its
+             // plane is checked against the dma-buf, and the driver judges and lays it.
+-            Some(_) => unsafe { explicit_image(core, &info, bind) }
++            Some(_) => unsafe { explicit_image(core, &info, bind, ctx) }
+                 .map(|(image, laid)| (image, Some(laid)))?,
+             // SAFETY: the caller's contract: the device makes such an image.
+             None => unsafe { device.create_image(&info, None) }
+@@ -6389,8 +6944,8 @@ impl Made {
+         // A place in a texture block where the image takes the blocks' memory type and the device
+         // does not require an allocation of its own for it (preferring one is no reason): one of
+         // its own length where it is longer than a block.
+-        let placed = dedicated.requires_dedicated_allocation == vk::FALSE
+-            && bits & (1 << core.memory_type(MemoryClass::Private)) != 0;
++        let own = dedicated.requires_dedicated_allocation != vk::FALSE;
++        let placed = !own && bits & (1 << core.memory_type(MemoryClass::Private)) != 0;
+         // Where the device-local memory has no texture block left, memory of its own.
+         let pooled = match placed && matches!(bind, Bind::Pooled) {
+             true => match (core.places).place(core, requirements.size, requirements.alignment) {
+@@ -6407,13 +6962,36 @@ impl Made {
+             ..
+         } = bind
+         {
+-            if laid.is_some_and(|laid| explicit_past_reach(&laid, &requirements, bind)) {
++            if laid
++                .as_ref()
++                .is_some_and(|laid| explicit_past_reach(laid, &requirements, bind))
++            {
++                report_fit(
++                    core,
++                    ctx,
++                    laid.as_ref(),
++                    &requirements,
++                    Some(own),
++                    bind,
++                    OverCause::RenderReach,
++                );
+                 return Err(Unmade::Unfit(OverCause::RenderReach));
+             }
+             // SAFETY: the image is the device's, unbound, made for the dma-buf's handle; the
+             // block that holds `fd` lives while the texture is made (its buffer holds it).
+-            let memory =
+-                unsafe { explicit_import(core, image, fd, block_len, memory_type, &requirements) }?;
++            let memory = unsafe {
++                explicit_import(
++                    core,
++                    image,
++                    fd,
++                    block_len,
++                    memory_type,
++                    &requirements,
++                    ctx,
++                    bind,
++                    laid.as_ref(),
++                )
++            }?;
+             (Backing::OverImport(memory), memory, 0)
+         } else if let Bind::InPlace {
+             explicit: Explicit::InBlock,
+@@ -6423,11 +7001,19 @@ impl Made {
+             ..
+         } = bind
+         {
+-            let own = dedicated.requires_dedicated_allocation != vk::FALSE;
+             if let Some(cause) = laid
+                 .as_ref()
+                 .and_then(|laid| unfit_explicit_in_block(laid, &requirements, own, bind))
+             {
++                report_fit(
++                    core,
++                    ctx,
++                    laid.as_ref(),
++                    &requirements,
++                    Some(own),
++                    bind,
++                    cause,
++                );
+                 return Err(Unmade::Unfit(cause));
+             }
+             (Backing::InBlock, memory, base + at)
+@@ -6435,9 +7021,8 @@ impl Made {
+             memory, base, at, ..
+         } = bind
+         {
+-            let own = dedicated.requires_dedicated_allocation != vk::FALSE;
+             // SAFETY: the image is the device's, linear, of one level and layer of a color format.
+-            if let Some(cause) = unsafe { unfit(device, image, &requirements, own, bind) } {
++            if let Some(cause) = unsafe { unfit(core, image, &requirements, own, bind, ctx) } {
+                 return Err(Unmade::Unfit(cause));
+             }
+             (Backing::InBlock, memory, base + at)
+@@ -8843,9 +9428,17 @@ pub(crate) trait TextureObject {
+             None => {
+                 // SAFETY: the device is live, and the texture's plan checked the image's usage
+                 // against its image format query for the shape (`Plan::resolves`).
+-                let (image, backing, bytes, ..) =
+-                    unsafe { make(core, d, shape, plan, Bind::Pooled) }
+-                        .map_err(|unmade| unmade.error(d))?;
++                let (image, backing, bytes, ..) = unsafe {
++                    make(
++                        core,
++                        d,
++                        shape,
++                        plan,
++                        Bind::Pooled,
++                        Ctx::at(OverSite::Resolve).with_details(plan_details(core, d, plan)),
++                    )
++                }
++                .map_err(|unmade| unmade.error(d))?;
+                 core.counters.rise(Gauge::ResolveImages);
+                 core.counters.rise_by(Gauge::ResolveImageBytes, bytes);
+                 kept.insert(Resolved {
+@@ -8948,8 +9541,17 @@ pub(crate) trait TextureObject {
+             }));
+         }
+         // SAFETY: the device is live, and the plan was checked against its image format query.
+-        let (image, backing, bytes, ..) = unsafe { make(core, &d, &shape, &plan, Bind::Pooled) }
+-            .map_err(|unmade| unmade.error(&d))?;
++        let (image, backing, bytes, ..) = unsafe {
++            make(
++                core,
++                &d,
++                &shape,
++                &plan,
++                Bind::Pooled,
++                Ctx::at(OverSite::StandIn).with_details(plan_details(core, &d, &plan)),
++            )
++        }
++        .map_err(|unmade| unmade.error(&d))?;
+         core.counters.rise(Gauge::PlaneStandIns);
+         core.counters.rise_by(Gauge::PlaneStandInBytes, bytes);
+         let mut stand_in = StandIn {

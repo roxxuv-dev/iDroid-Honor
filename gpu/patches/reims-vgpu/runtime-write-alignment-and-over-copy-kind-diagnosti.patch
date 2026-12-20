@@ -1,0 +1,336 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "rox.xuvv" <289301167+roxxuv-dev@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 14:45:44 +0200
+Subject: [PATCH] runtime: write alignment and over-copy kind diagnostics on
+ stderr
+
+The alignment summary and first over-copy kind lines went through the
+log crate at debug and info, which writes nothing to stderr when no log
+hook or filter is attached on device. Write each line directly on
+stderr with logging::write_stderr, newline terminated, and compute the
+startup alignments unconditionally so a device boot always records
+them. Rename the seen-kind registry, update tests and wording, and
+regenerate docs/degradation-codes.md with cargo xtask codes (which also
+catches up the entries for rt-shared-flush-ns,
+rt-shared-invalidate-ns and the five YCbCr formats).
+
+Upstream-Status: Pending
+Signed-off-by: rox.xuvv <289301167+roxxuv-dev@users.noreply.github.com>
+---
+ .../src/rt_platform/device.rs                 | 135 +++++++++---------
+ docs/degradation-codes.md                     |   6 +-
+ 2 files changed, 72 insertions(+), 69 deletions(-)
+
+diff --git a/crates/reims-vgpu-vulkan/src/rt_platform/device.rs b/crates/reims-vgpu-vulkan/src/rt_platform/device.rs
+index 540470cf58502e59eb421623e0d4876670e3690c..b0a282d443dc99a197abf380b14b90974000c7ef 100644
+--- a/crates/reims-vgpu-vulkan/src/rt_platform/device.rs
++++ b/crates/reims-vgpu-vulkan/src/rt_platform/device.rs
+@@ -72,11 +72,11 @@
+ //! found it (rt's `PlaneLayoutCause`: `PastDmaBuf`, `Refused` or `Moved`), and a texture of one
+ //! size at two pitches is two kinds. The counts' folds read the kinds a device added since the last
+ //! ([`fold_metrics`], and [`follow`]'s of the device before the next), and each kind the process
+-//! had not logged goes to the log at info once ([`note_over_copy_kinds`]), by its fields
+-//! ([`over_copy_kind_line`]): a kind two devices copied is logged once, at the first fold that
++//! had not written goes to stderr once ([`note_over_copy_kinds`]), in one write, by its fields
++//! ([`over_copy_kind_line`]): a kind two devices copied is written once, at the first fold that
+ //! read it. A copy of a kind rt did not keep, the 256 being full, is counted as an amount,
+ //! [`OVER_COPIES_UNKEPT_KIND_CODE`] (rt's `Metrics::over_copies_unkept_kind`): where it is not
+-//! 0, some kinds were not logged, and each cause's count of them says which causes those copies
++//! 0, some kinds were not written, and each cause's count of them says which causes those copies
+ //! had ([`unkept_kind_counts`]).
+ //!
+ //! **Its command buffers held for room.** rt keeps on its `VkQueue` only what the queue has room
+@@ -681,7 +681,7 @@ pub const OVER_COPY_BYTES_PRIVATE_CODE: &str = "rt-over-copy-bytes-private";
+ 
+ /// The code of the over-copies of a kind rt kept none of, its 256 kinds being full
+ /// (`Metrics::over_copies_unkept_kind`), an amount on the counts line ([`fold_metrics`]): the
+-/// copies whose kind [`note_over_copy_kinds`] cannot log. Each cause's of them is an amount too,
++/// copies whose kind [`note_over_copy_kinds`] cannot write. Each cause's of them is an amount too,
+ /// `rt-over-copies-unkept-kind-` and the cause ([`unkept_kind_counts`]).
+ pub const OVER_COPIES_UNKEPT_KIND_CODE: &str = "rt-over-copies-unkept-kind";
+ 
+@@ -1437,9 +1437,9 @@ type Folding = Option<(rt::Counters, [u64; FOLDED_METRICS], usize)>;
+ /// The process's [`Folding`], once a device is made.
+ static COUNTERS: crate::core::sync::Mutex<Folding> = crate::core::sync::Mutex::new(None);
+ 
+-/// The over-copies' kinds the process logged ([`note_over_copy_kinds`]), over its devices, in the
+-/// order logged: at most rt's 256 of each device.
+-static OVER_COPY_KINDS_LOGGED: crate::core::sync::Mutex<Vec<rt::OverCopyKind>> =
++/// The over-copies' kinds the process wrote ([`note_over_copy_kinds`]), over its devices, in the
++/// order written: at most rt's 256 of each device.
++static OVER_COPY_KINDS_WRITTEN: crate::core::sync::Mutex<Vec<rt::OverCopyKind>> =
+     crate::core::sync::Mutex::new(Vec::new());
+ 
+ /// Counts by code (`crate::answer::count_kind_by`) what rt's over-copy metrics of the process's
+@@ -1462,8 +1462,9 @@ static OVER_COPY_KINDS_LOGGED: crate::core::sync::Mutex<Vec<rt::OverCopyKind>> =
+ /// thread's barriers, and its Managed overs' releases owing a copy back and the copies back taken
+ /// for them rose by since the last fold
+ /// ([`folded_counts`]), so the counts line carries their totals, then its maxima
+-/// ([`note_highest_metrics`]) and its gauges ([`note_gauges`]) at their highest, and logs its
+-/// over-copies' kinds the process had not logged ([`note_over_copy_kinds`]) (the module's docs).
++/// ([`note_highest_metrics`]) and its gauges ([`note_gauges`]) at their highest, and writes on
++/// stderr its over-copies' kinds the process had not written ([`note_over_copy_kinds`]) (the
++/// module's docs).
+ /// Nothing of rt's before the device is made. First it counts the dispatches the rt platform's
+ /// compute encoders encoded since the last fold (`super::compute::fold_dispatches`).
+ pub fn fold_metrics() {
+@@ -1840,14 +1841,15 @@ fn unread_kinds(counters: &rt::Counters, read: &mut usize) -> Vec<rt::OverCopyKi
+     kinds
+ }
+ 
+-/// Logs at info, once a process, each of `kinds`, a device's over-copies' kinds a fold had not
+-/// read, that the process had not logged ([`first_seen`], [`over_copy_kind_line`]): a diagnostic,
+-/// which names no guest object, only what rt keeps of the kind.
++/// Writes on stderr, once a process, in one write each (`crate::core::logging::write_stderr`),
++/// each of `kinds`, a device's over-copies' kinds a fold had not read, that the process had not
++/// written ([`first_seen`], [`over_copy_kind_line`]): a diagnostic, which names no guest object,
++/// only what rt keeps of the kind.
+ fn note_over_copy_kinds(kinds: Vec<rt::OverCopyKind>) {
+     if kinds.is_empty() {
+         return;
+     }
+-    let new = first_seen(&mut OVER_COPY_KINDS_LOGGED.lock(), kinds);
++    let new = first_seen(&mut OVER_COPY_KINDS_WRITTEN.lock(), kinds);
+     for kind in new {
+         let line = over_copy_kind_line(
+             kind.cause,
+@@ -1856,7 +1858,7 @@ fn note_over_copy_kinds(kinds: Vec<rt::OverCopyKind>) {
+             kind.usage,
+             kind.bytes_per_row,
+         );
+-        log::info!(target: TARGET, "{line}");
++        crate::core::logging::write_stderr(&line);
+     }
+ }
+ 
+@@ -1873,11 +1875,11 @@ fn first_seen<K: PartialEq + Copy>(logged: &mut Vec<K>, kinds: Vec<K>) -> Vec<K>
+     new
+ }
+ 
+-/// The line of an over-copy's kind ([`note_over_copy_kinds`]), by its fields: the cause rt gives
+-/// it (`rt::OverCause`; a plane layout's with the check that found it, `rt::PlaneLayoutCause`),
+-/// then the texture's pixel format by its Metal name and value, its width by its height in
+-/// texels, its usage's bits as its descriptor stated them, and the bytes from one of its rows'
+-/// start to the next's in the buffer as it was made with them (`bytesPerRow`).
++/// The line of an over-copy's kind ([`note_over_copy_kinds`]), with its newline, by its fields:
++/// the cause rt gives it (`rt::OverCause`; a plane layout's with the check that found it,
++/// `rt::PlaneLayoutCause`), then the texture's pixel format by its Metal name and value, its width
++/// by its height in texels, its usage's bits as its descriptor stated them, and the bytes from one
++/// of its rows' start to the next's in the buffer as it was made with them (`bytesPerRow`).
+ fn over_copy_kind_line(
+     cause: rt::OverCause,
+     pixel_format: rt::PixelFormat,
+@@ -1887,7 +1889,7 @@ fn over_copy_kind_line(
+ ) -> String {
+     format!(
+         "rt's first over-copy of a kind: cause {cause:?}, pixel format {} ({}), {width} by \
+-         {height}, usage {:#x}, bytes per row {bytes_per_row}",
++         {height}, usage {:#x}, bytes per row {bytes_per_row}\n",
+         pixel_format.name(),
+         pixel_format.as_raw(),
+         usage.as_raw()
+@@ -2551,7 +2553,8 @@ impl From<rt::Error> for Unopened {
+ /// holding at most `host_memory_limit` bytes of the host's memory for the guest at once (rt's
+ /// `DeviceOptions::host_memory_limit`: its pool's Shared allocations and Private memory spilled out
+ /// of the Private memory type; `None`, no limit), and logs it, then the answers rt chose its forms
+-/// on there ([`RtForms`]), then, at warn, the library's build and the device's Shared memory type
++/// on there ([`RtForms`]), and writes on stderr the alignments the guest is answered
++/// ([`alignments_line`]); then, at warn, the library's build and the device's Shared memory type
+ /// ([`BuildLine`]).
+ pub fn open(page_size: u64, host_memory_limit: Option<u64>) -> Result<RtObj<RtDevice>, Unopened> {
+     let instance = crate::os::rt_instance(&crate::os::rt_instance_extensions())?;
+@@ -2680,26 +2683,25 @@ pub fn open(page_size: u64, host_memory_limit: Option<u64>) -> Result<RtObj<RtDe
+         "{}",
+         RtForms::of(floor, &device, facts.unified_memory)
+     );
+-    if log::log_enabled!(target: ALIGNMENTS_TARGET, log::Level::Debug) {
+-        let linear: Vec<(u64, Option<u64>)> = (SDK_PIXEL_FORMATS.iter())
+-            .map(|&format| (format, linear_alignment(&device, format)))
+-            .collect();
+-        let image: Vec<(u64, Option<u64>)> = (SDK_PIXEL_FORMATS.iter())
+-            .map(|&format| (format, image_alignment(&device, format)))
+-            .collect();
+-        let (largest, row) = (facts.linear_alignment_largest, facts.linear_alignment_bgra8);
+-        log::debug!(
+-            target: ALIGNMENTS_TARGET,
+-            "{}",
+-            alignments_line(
+-                &linear,
+-                &image,
+-                largest,
+-                row.unwrap_or(0),
+-                facts.heap_buffer_page_private
+-            )
+-        );
+-    }
++    // The alignments the guest is answered, on stderr once a device so a log says what each
++    // format, the IOSurface row and the heap buffer page were answered.
++    let linear: Vec<(u64, Option<u64>)> = (SDK_PIXEL_FORMATS.iter())
++        .map(|&format| (format, linear_alignment(&device, format)))
++        .collect();
++    let image: Vec<(u64, Option<u64>)> = (SDK_PIXEL_FORMATS.iter())
++        .map(|&format| (format, image_alignment(&device, format)))
++        .collect();
++    let (largest, row) = (
++        facts.linear_alignment_largest,
++        facts.linear_alignment_bgra8.unwrap_or(0),
++    );
++    crate::core::logging::write_stderr(&alignments_line(
++        &linear,
++        &image,
++        largest,
++        row,
++        facts.heap_buffer_page_private,
++    ));
+     // The driver's answers to a video plane's import queries, for the diagnostic lines
+     // (`super::d3d11_surface`, "The import's answers").
+     #[cfg(windows)]
+@@ -3080,9 +3082,6 @@ fn image_alignment_largest(device: &rt::Device) -> u64 {
+         .fold(0, u64::max)
+ }
+ 
+-/// The target of the line of the alignments the device answers the guest ([`alignments_line`]).
+-const ALIGNMENTS_TARGET: &str = "reims_vgpu_vulkan::rt_platform::alignments";
+-
+ /// The guest bundle's own `iosurfaceTextureAlignmentBytes`, Metal's 16, which it answers in place
+ /// of the platform's (reims-vgpu's `graphics::device_info`, the bundle's
+ /// `kRgfxIOSurfaceTextureAlignmentBytes`).
+@@ -3111,8 +3110,8 @@ fn alignment_groups(alignments: &[(u64, Option<u64>)]) -> String {
+     groups.join("; ")
+ }
+ 
+-/// The line of the alignments the device answers the guest, which [`open`] logs at debug under
+-/// [`ALIGNMENTS_TARGET`], once a device: each SDK pixel format's
++/// The line of the alignments the device answers the guest, with its newline, which [`open`]
++/// writes on stderr once a device: each SDK pixel format's
+ /// `minimumLinearTextureAlignmentForPixelFormat:`, rt's, `linear` (none where rt refuses the
+ /// format), grouped by answer; each SDK pixel format's image-memory alignment rt answers,
+ /// `image` (none where rt refuses the format), grouped by answer; the device's
+@@ -3134,7 +3133,7 @@ fn alignments_line(
+          image memory alignment by pixel format: {}; the device's linear texture alignment \
+          {largest}; the IOSurface row alignment {row}; the bundle's IOSurface texture alignment \
+          {BUNDLE_IOSURFACE_TEXTURE_ALIGNMENT}; the heap buffer answer for a page: {} bytes at \
+-         alignment {}",
++         alignment {}\n",
+         alignment_groups(linear),
+         alignment_groups(image),
+         heap_buffer.size,
+@@ -4564,9 +4563,10 @@ mod tests {
+         assert_eq!(options.stage_memory_ceiling, ceiling);
+     }
+ 
+-    /// The line of the alignments the guest is answered groups the formats by their linear and
+-    /// image-memory alignments, those rt refuses last, then gives the device-wide answer, the
+-    /// IOSurface row alignment, the bundle's own and the heap buffer answer ([`alignments_line`]).
++    /// The line of the alignments the guest is answered, with its newline, groups the formats by
++    /// their linear and image-memory alignments, those rt refuses last, then gives the
++    /// device-wide answer, the IOSurface row alignment, the bundle's own and the heap buffer
++    /// answer ([`alignments_line`]).
+     #[test]
+     fn the_alignments_line_groups_the_formats_by_their_answer() {
+         let linear = [
+@@ -4598,7 +4598,7 @@ mod tests {
+              by pixel format: 4096 for 10, 70, 80, 115, 500; 8192 for 125; none for 501; the \
+              device's linear texture alignment 1024; the IOSurface row alignment 256; the \
+              bundle's IOSurface texture alignment 16; the heap buffer answer for a page: 4096 \
+-             bytes at alignment 4096"
++             bytes at alignment 4096\n"
+         );
+         let one = alignments_line(
+             &[(80, Some(128))],
+@@ -4617,7 +4617,7 @@ mod tests {
+             "{one}"
+         );
+         assert!(
+-            one.ends_with("the heap buffer answer for a page: 16384 bytes at alignment 256"),
++            one.ends_with("the heap buffer answer for a page: 16384 bytes at alignment 256\n"),
+             "{one}"
+         );
+     }
+@@ -5700,21 +5700,22 @@ mod tests {
+         assert!(a.contains("a heap texture of BGRA8Unorm"), "{a}");
+     }
+ 
+-    /// Each over-copy's kind is logged once a process ([`first_seen`]): a kind a fold read before,
+-    /// of this device or another, is not logged again, nor one twice in one read; the rest go in
++    /// Each over-copy's kind is written once a process ([`first_seen`]): a kind a fold read before,
++    /// of this device or another, is not written again, nor one twice in one read; the rest go in
+     /// rt's order.
+     #[test]
+-    fn each_over_copy_kind_is_logged_once_a_process() {
+-        let mut logged = Vec::new();
+-        assert_eq!(first_seen(&mut logged, vec![3, 1, 3]), [3, 1]);
+-        assert_eq!(first_seen(&mut logged, vec![]), [0; 0]);
+-        assert_eq!(first_seen(&mut logged, vec![1, 4, 2, 4, 3]), [4, 2]);
+-        assert_eq!(logged, [3, 1, 4, 2]);
+-    }
+-
+-    /// An over-copy's kind's line names each of its fields ([`over_copy_kind_line`]): the cause by
+-    /// its name in rt, a plane layout's with the check that found it, the pixel format by its
+-    /// Metal name and value, the size in texels, the usage's bits and the bytes per row.
++    fn each_over_copy_kind_is_written_once_a_process() {
++        let mut written = Vec::new();
++        assert_eq!(first_seen(&mut written, vec![3, 1, 3]), [3, 1]);
++        assert_eq!(first_seen(&mut written, vec![]), [0; 0]);
++        assert_eq!(first_seen(&mut written, vec![1, 4, 2, 4, 3]), [4, 2]);
++        assert_eq!(written, [3, 1, 4, 2]);
++    }
++
++    /// An over-copy's kind's line, with its newline, names each of its fields
++    /// ([`over_copy_kind_line`]): the cause by its name in rt, a plane layout's with the check that
++    /// found it, the pixel format by its Metal name and value, the size in texels, the usage's
++    /// bits and the bytes per row.
+     #[test]
+     fn an_over_copy_kind_s_line_names_its_fields() {
+         let usage = rt::TextureUsage::SHADER_READ | rt::TextureUsage::RENDER_TARGET;
+@@ -5728,7 +5729,7 @@ mod tests {
+         assert_eq!(
+             line,
+             "rt's first over-copy of a kind: cause Pitch, pixel format MTLPixelFormatBGRA8Unorm \
+-             (80), 1920 by 1080, usage 0x5, bytes per row 7808"
++             (80), 1920 by 1080, usage 0x5, bytes per row 7808\n"
+         );
+         let line = over_copy_kind_line(
+             rt::OverCause::PlaneLayout(rt::PlaneLayoutCause::Moved),
+@@ -5740,7 +5741,7 @@ mod tests {
+         assert_eq!(
+             line,
+             "rt's first over-copy of a kind: cause PlaneLayout(Moved), pixel format \
+-             MTLPixelFormatBGRA8Unorm (80), 1920 by 1080, usage 0x5, bytes per row 7680"
++             MTLPixelFormatBGRA8Unorm (80), 1920 by 1080, usage 0x5, bytes per row 7680\n"
+         );
+     }
+ 
+diff --git a/docs/degradation-codes.md b/docs/degradation-codes.md
+index 80b3b3b20a1c44ab4f05a31ac8d57b4db59275ea..e495fa97b706972b28f11539191e2071cfb138f9 100644
+--- a/docs/degradation-codes.md
++++ b/docs/degradation-codes.md
+@@ -406,7 +406,7 @@ and are not listed here.
+ | `rt-no-copy-read-only` | `crates/reims-vgpu-vulkan/src/rt_platform/buffer.rs` | The code of a no-copy buffer or a heap of option bit 24 pinned in a known block that is no copy whose writes are dropped (the module's docs, "Read-only memory"): the GPU's writes reach its bytes, as the x86 Macs' GPUs write a bit-24 buffer's writable pages, where the M3 Max drops a kernel's and a blit's writes and faults a render pass's store (docs/graphics-kext/ dgpu-oracle.md, Q38). Counted per buffer or heap. |
+ | `rt-over-copies` | `crates/reims-vgpu-vulkan/src/rt_platform/device.rs` | The code of rt's copies between a texture over a buffer and its image of its own (rt's `Metrics::over_copies`), an amount on the counts line (`fold_metrics`). |
+ | `rt-over-copies-imported` | `crates/reims-vgpu-vulkan/src/rt_platform/device.rs` | The code of those copies over a buffer in an imported block (`Metrics::over_copies_imported`). |
+-| `rt-over-copies-unkept-kind` | `crates/reims-vgpu-vulkan/src/rt_platform/device.rs` | The code of the over-copies of a kind rt kept none of, its 256 kinds being full (`Metrics::over_copies_unkept_kind`), an amount on the counts line (`fold_metrics`): the copies whose kind `note_over_copy_kinds` cannot log. Each cause's of them is an amount too, `rt-over-copies-unkept-kind-` and the cause (`unkept_kind_counts`). |
++| `rt-over-copies-unkept-kind` | `crates/reims-vgpu-vulkan/src/rt_platform/device.rs` | The code of the over-copies of a kind rt kept none of, its 256 kinds being full (`Metrics::over_copies_unkept_kind`), an amount on the counts line (`fold_metrics`): the copies whose kind `note_over_copy_kinds` cannot write. Each cause's of them is an amount too, `rt-over-copies-unkept-kind-` and the cause (`unkept_kind_counts`). |
+ | `rt-over-copy-batches` | `crates/reims-vgpu-vulkan/src/rt_platform/device.rs` | The code of the over-copies' batches: each run of them, in or back, that one command buffer records together between one pair of barriers, whatever its count of copies (`Metrics::over_copy_batches`), an amount on the counts line (`fold_metrics`; the module's docs, "Its over-copies"). |
+ | `rt-over-copy-bytes` | `crates/reims-vgpu-vulkan/src/rt_platform/device.rs` | The code of those copies' bytes (`Metrics::over_copy_bytes`). |
+ | `rt-over-copy-bytes-imported` | `crates/reims-vgpu-vulkan/src/rt_platform/device.rs` | The code of their bytes (`Metrics::over_copy_bytes_imported`). |
+@@ -567,8 +567,10 @@ and are not listed here.
+ | `rt-shape-written-back-bytes` | `crates/reims-vgpu/src/graphics/decode/surface_cache/shapes.rs` | The counts' codes of every GPU copy between a cache's buffer and its shapes, and the bytes each moved (its texels, without the rows' padding), in the process's counts line, so that one read of the line, at one moment, gives every such copy of a run: a shape's fill from the buffer, of a new shape or one owing it, or of shapes that take a write made through a texture over the buffer (`fill_after`); a dirty shape's write-back into the buffer (rule 3, `ShapeTable::written_back`, counted as its command buffer is committed); rule 1's copy of a written shape into the buffer, of its texels the plane's other shapes overlap, or of its whole extent while a texture over the buffer lives (`copy_overlaps`); and rule 1's copy from the buffer into each other shape (`copy_overlaps`), of which those between a plain and a storage shape are `ORDER_COPIES` as well. The copies between the buffer and the surface's pages are the caches' own codes (`rt-fills-cache-view`, `rt-downloads-cache-view`). |
+ | `rt-shape-zero-taken` | `crates/reims-vgpu/src/graphics/decode/surface_cache/shapes.rs` | The counts' codes of the zeros (the module doc, "Zeros"): a shape whose fill was taken as made, its cache's buffer holding no memory yet and its image the platform's cleared one (`ShapeCounts::zero_taken`); and a shape made with the platform's own image where it places them, as its cache would hold zeros (`ShapeCounts::unplaced_zeros`). |
+ | `rt-shared-coherence-failures` | `crates/reims-vgpu-vulkan/src/rt_platform/device.rs` | The code of those flushes and invalidates that did not return success (`Metrics::shared_coherence_failures`), an amount on the counts line (`fold_metrics`): the work goes on as after a success. |
++| `rt-shared-flush-ns` | `crates/reims-vgpu-vulkan/src/rt_platform/device.rs` | Wall-clock nanoseconds inside rt's mapped-memory flush calls, including driver waits. |
+ | `rt-shared-flushed-bytes` | `crates/reims-vgpu-vulkan/src/rt_platform/device.rs` | The code of the bytes those calls named, each range widened to whole multiples of the device's `nonCoherentAtomSize` (`Metrics::shared_flushed_bytes`). |
+ | `rt-shared-flushes` | `crates/reims-vgpu-vulkan/src/rt_platform/device.rs` | The code of rt's `vkFlushMappedMemoryRanges` calls over Shared memory (`Metrics::shared_flushes`), an amount on the counts line (`fold_metrics`): 0, as are the four codes after it, on a device whose Shared type is host-coherent (the module's docs, "Its Shared memory's flushes and invalidates"). |
++| `rt-shared-invalidate-ns` | `crates/reims-vgpu-vulkan/src/rt_platform/device.rs` | Wall-clock nanoseconds inside rt's mapped-memory invalidate calls, including driver waits. |
+ | `rt-shared-invalidated-bytes` | `crates/reims-vgpu-vulkan/src/rt_platform/device.rs` | The code of the bytes those calls named, widened as the flushes' are (`Metrics::shared_invalidated_bytes`). |
+ | `rt-shared-invalidates` | `crates/reims-vgpu-vulkan/src/rt_platform/device.rs` | The code of rt's `vkInvalidateMappedMemoryRanges` calls over Shared memory (`Metrics::shared_invalidates`), an amount on the counts line (`fold_metrics`). |
+ | `rt-staging-piece-get-max-ns` | `crates/reims-vgpu/src/graphics/decode/surface_cache.rs` | The nanoseconds the staged copies took to get their pieces (`PIECES_TAKEN`), each a kept piece's take or a make (`Spares::pieces`, `SurfaceCaches::reserve_spares`), and the longest of them. |
+@@ -637,7 +639,7 @@ and are not listed here.
+ | `rt-unbuilt-fill-texture` | `crates/reims-vgpu-vulkan/src/rt_platform/unbuilt.rs` | `fillTexture:level:slice:region:bytes:length:`, which rt has no form of. It encodes nothing. |
+ | `rt-unbuilt-heap` | `crates/reims-vgpu-vulkan/src/rt_platform/unbuilt.rs` | What of heaps is not built yet (`super::heap`): a sparse heap, whose ranges rt maps no tiles of. Each answers nil. |
+ | `rt-unbuilt-icb` | `crates/reims-vgpu-vulkan/src/rt_platform/unbuilt.rs` | What of indirect command buffers rt does not build (`super::icb`): commands the CPU encodes (`indirectRenderCommandAtIndex:`, `indirectComputeCommandAtIndex:`), which answer nil; a CPU reset (`resetWithRange:`), which resets nothing; a blit's copy between buffers, which encodes nothing; a buffer of a resource index, which answers nil; and the reservation of their resource indices (type 5), which reserves nothing. |
+-| `rt-unbuilt-iosurface-texture` | `crates/reims-vgpu-vulkan/src/rt_platform/unbuilt.rs` | A texture over a plane of an IOSurface (`newTextureWithDescriptor:iosurface:plane:`) of a format that reads beside its plane (a two-plane YCbCr or XR10 format over a surface of two planes or more), which rt makes none of yet, but for the four YCbCr formats rt holds as their planes, and `RGB10A8_2P_XR10`, over plane 0 (`super::buffer`'s `ycbcr_conversion`, which says where those stay unbuilt too, and why the XR10 format's sRGB twin does). Each answers nil. |
++| `rt-unbuilt-iosurface-texture` | `crates/reims-vgpu-vulkan/src/rt_platform/unbuilt.rs` | A texture over a plane of an IOSurface (`newTextureWithDescriptor:iosurface:plane:`) of a format that reads beside its plane (a two-plane YCbCr or XR10 format over a surface of two planes or more), which rt makes none of yet, but for the five YCbCr formats rt holds as their planes, and `RGB10A8_2P_XR10`, over plane 0 (`super::buffer`'s `ycbcr_conversion`, which says where those stay unbuilt too, and why the XR10 format's sRGB twin does). Each answers nil. |
+ | `rt-unbuilt-mesh-pipeline` | `crates/reims-vgpu-vulkan/src/rt_platform/unbuilt.rs` | Mesh render pipeline states (`newRenderPipelineStateWithMeshDescriptor:options:reflection:error:`): rt has none. Each answers nil and an `NSError`. |
+ | `rt-unbuilt-predication` | `crates/reims-vgpu-vulkan/src/rt_platform/unbuilt.rs` | Command predication (`encodeStart*`, `encodeEnd*`): rt has none. A start encodes nothing, and an end answers NO. |
+ | `rt-unbuilt-protection` | `crates/reims-vgpu-vulkan/src/rt_platform/unbuilt.rs` | Protection options other than 0 (`setProtectionOptions:`): rt protects no work. The command buffer runs as one with none. |
