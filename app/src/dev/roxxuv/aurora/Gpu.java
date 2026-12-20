@@ -444,10 +444,14 @@ final class Gpu {
         }
     }
 
-    /** Whether PanVK's small-floor phone path leaves backboardd compositing on the CPU. */
+    /**
+     * Whether PanVK's small-floor phone path chooses the opt-in CPU compositor, leaving
+     * backboardd compositing on the CPU. Off by default so phones keep full GPU
+     * composition (backboardd included) like upstream iDroid.
+     */
     static boolean panvkCpuCompositorEnabled(Context c) {
         return c.getSharedPreferences("panel", Context.MODE_PRIVATE)
-                .getBoolean("gpu_panvk_cpu_compositor", true);
+                .getBoolean("gpu_panvk_cpu_compositor", false);
     }
 
     private static List<Attempt> attempts(Context c, File home, DriverPolicy policy) {
@@ -473,7 +477,7 @@ final class Gpu {
 
     /** Without the attempts that leave iOS drawn on the CPU (a host for the wallpapers alone), unless allowed. */
     static List<Attempt> attempts(Device device, List<Driver> drivers, boolean shim, boolean appsOnly, boolean cpu) {
-        return attempts(device, drivers, shim, appsOnly, cpu, true);
+        return attempts(device, drivers, shim, appsOnly, cpu, false);
     }
 
     static List<Attempt> attempts(Device device, List<Driver> drivers, boolean shim, boolean appsOnly,
@@ -521,9 +525,10 @@ final class Gpu {
     }
 
     /**
-     * PanVK's small-floor probe on phones: with the CPU compositor preference on (the
-     * default) the window server stays on the CPU and the Mali GPU draws the apps; turned
-     * off, backboardd composites on the GPU where PanVK's small floor supports it.
+     * PanVK's small-floor probe on phones: by default the full-GPU path (backboardd
+     * composites on the GPU, as upstream iDroid does). With the opt-in CPU compositor
+     * preference on, the window server stays on the CPU (APPS) and the Mali GPU draws
+     * the apps alone.
      */
     private static Probe panvkMode(Device device, boolean appsOnly, boolean panvkCpuCompositor) {
         if (appsOnly) return Probe.APPS;

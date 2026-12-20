@@ -423,7 +423,7 @@
     <string name="settings_render_cpu_detail">Skip GPU startup and render in software. Takes effect on the next boot.</string>
     <string name="settings_rendering_help">GPU mode tries hardware acceleration and falls back to CPU if unavailable. CPU mode skips GPU initialization, which can help troubleshoot a graphics-related boot issue but may be slower.</string>
     <string name="settings_gpu_panvk_apps">PanVK: CPU screen composition</string>
-    <string name="settings_gpu_panvk_apps_detail">Keep iOS apps on the Mali GPU while the window server composes the screen on the CPU. This can reduce GPU contention on Mali-G57. Turn off to compare if it feels slower. Takes effect on the next boot.</string>
+    <string name="settings_gpu_panvk_apps_detail">Keep iOS apps on the Mali GPU while the window server composes the screen on the CPU. This is a fallback for GPU contention on Mali-G57, but it can reduce the quality of blur and Liquid Glass effects compared with full GPU composition. Off by default; takes effect on the next boot.</string>
     <string name="settings_gpu_frame_hints">Android GPU performance hints</string>
     <string name="settings_gpu_frame_hints_detail">Report frame timing to Android so it can schedule the GPU host more responsively. Turn off to compare behavior on this device. Takes effect on the next boot.</string>
     <string name="settings_sileo">Sileo and rootless bootstrap</string>

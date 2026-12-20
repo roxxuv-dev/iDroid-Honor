@@ -55,8 +55,15 @@ the user chooses PanVK over a working vendor driver.
 4. **Runtime tuning (`app/src/dev/roxxuv/aurora/Gpu.java`):**
    - Keeps refresh rate at 60 Hz only when running under `M2V_SMALL_FLOOR=1` (e.g. 2-core
      Mali-G57); GPUs that pass the standard floor keep native high refresh rates (e.g. 120 Hz).
-   - When a phone needs the small-floor PanVK path, the apps use the GPU while `backboardd`
-     composites on the CPU. This keeps the small Mali GPU focused on app rendering.
+   - When a phone needs the small-floor PanVK path, Aurora defaults to full GPU
+     composition including `backboardd` (upstream iDroid's `EXPERIMENTAL` path),
+     so the window server and its blur and Liquid Glass compositing effects stay
+     on the GPU. The opt-in **PanVK: CPU screen composition** switch
+     (`gpu_panvk_cpu_compositor=true`, off by default) keeps the apps on PanVK
+     while `backboardd` composites on the CPU. It takes effect on the next host
+     start and remains available as a performance fallback; earlier 2026-12-18
+     test builds defaulted it on, before the Liquid Glass quality comparison
+     restored the upstream GPU-compositing default.
    - Uses Mesa-DB's persistent on-disk shader cache with a 1 GiB bound and cache hit/miss
      statistics (`MESA_DISK_CACHE_DATABASE`, `MESA_SHADER_CACHE_SHOW_STATS`), plus the async
      submit thread (`MESA_VK_ENABLE_SUBMIT_THREAD=1`).

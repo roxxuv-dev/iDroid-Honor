@@ -6,6 +6,8 @@ Source branch: panvk.
 
 This note records measured host diagnostics and the mitigation chosen from them. It is not a benchmark or proof that every visible glitch has the same cause.
 
+Update (2026-12-20): this 2026-12-18 note documents the temporary CPU-compositor experiment. The default has since been restored to full GPU composition (`backboardd` on the GPU, upstream iDroid's `EXPERIMENTAL` path) after the Liquid Glass visual-quality report; CPU screen composition remains an opt-in switch in Settings. See [mali-panvk.md](mali-panvk.md).
+
 ## Confirmed renderer state
 
 The normal PanVK attempt is refused because this GPU lacks shaderOutputLayer and reports 512-thread compute workgroup limits where the normal runtime floor expects 1024. The subsequent small-floor attempt succeeds:

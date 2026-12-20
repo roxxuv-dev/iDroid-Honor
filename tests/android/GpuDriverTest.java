@@ -31,16 +31,21 @@ public class GpuDriverTest {
         checkAttempt(phone.get(3), Gpu.Driver.SYSTEM, true, false, Gpu.Probe.YES);
         checkAttempt(phone.get(4), Gpu.Driver.SYSTEM, true, true, Gpu.Probe.APPS);
         checkAttempt(phone.get(5), Gpu.Driver.TURNIP, true, false, Gpu.Probe.SERVICES);
-        // The small-floor PanVK fallback on phones uses CPU composition by default.
-        checkAttempt(phone.get(6), Gpu.Driver.PANVK, true, false, Gpu.Probe.APPS);
-        // Keep a reversible A/B option: the original experimental path remains selectable.
-        List<Gpu.Attempt> panvkCpuCompositor = Gpu.attempts(Device.PHONE,
+        // The small-floor PanVK fallback on phones keeps backboardd on the GPU by default,
+        // matching upstream iDroid (including blur and Liquid Glass compositing effects).
+        checkAttempt(phone.get(6), Gpu.Driver.PANVK, true, false, Gpu.Probe.EXPERIMENTAL);
+        // Keep the reversible A/B option: CPU screen composition remains selectable.
+        List<Gpu.Attempt> panvkDefault = Gpu.attempts(Device.PHONE,
                 Arrays.asList(Gpu.Driver.PANVK), false, false);
-        if (panvkCpuCompositor.size() != 2) throw new AssertionError("unexpected PanVK default attempts");
+        if (panvkDefault.size() != 2) throw new AssertionError("unexpected PanVK default attempts");
+        checkAttempt(panvkDefault.get(1), Gpu.Driver.PANVK, true, false, Gpu.Probe.EXPERIMENTAL);
+        List<Gpu.Attempt> panvkCpuCompositor = Gpu.attempts(Device.PHONE,
+                Arrays.asList(Gpu.Driver.PANVK), false, false, true, true);
+        if (panvkCpuCompositor.size() != 2) throw new AssertionError("unexpected PanVK CPU-compositor attempts");
         checkAttempt(panvkCpuCompositor.get(1), Gpu.Driver.PANVK, true, false, Gpu.Probe.APPS);
         List<Gpu.Attempt> panvkGpuCompositor = Gpu.attempts(Device.PHONE,
                 Arrays.asList(Gpu.Driver.PANVK), false, false, true, false);
-        if (panvkGpuCompositor.size() != 2) throw new AssertionError("unexpected PanVK compositor-off attempts");
+        if (panvkGpuCompositor.size() != 2) throw new AssertionError("unexpected PanVK GPU-compositor attempts");
         checkAttempt(panvkGpuCompositor.get(1), Gpu.Driver.PANVK, true, false, Gpu.Probe.EXPERIMENTAL);
         // An explicit PanVK choice reaches its small-floor full-GPU attempt before the
         // system driver's small-floor and adapter fallbacks (Mali-G78 / Exynos 2100).
@@ -49,7 +54,7 @@ public class GpuDriverTest {
         checkAttempt(panvkFirst.get(0), Gpu.Driver.PANVK, false, false, Gpu.Probe.EXPERIMENTAL);
         checkAttempt(panvkFirst.get(1), Gpu.Driver.SYSTEM, false, false, Gpu.Probe.YES);
         checkAttempt(panvkFirst.get(2), Gpu.Driver.TURNIP, false, false, Gpu.Probe.YES);
-        checkAttempt(panvkFirst.get(3), Gpu.Driver.PANVK, true, false, Gpu.Probe.APPS);
+        checkAttempt(panvkFirst.get(3), Gpu.Driver.PANVK, true, false, Gpu.Probe.EXPERIMENTAL);
         checkAttempt(panvkFirst.get(4), Gpu.Driver.SYSTEM, true, false, Gpu.Probe.YES);
         checkAttempt(panvkFirst.get(5), Gpu.Driver.SYSTEM, true, true, Gpu.Probe.APPS);
         checkAttempt(panvkFirst.get(6), Gpu.Driver.TURNIP, true, false, Gpu.Probe.SERVICES);
@@ -98,8 +103,14 @@ public class GpuDriverTest {
         List<Gpu.Attempt> panvkSmall = Gpu.attempts(Device.PHONE,
                 Arrays.asList(Gpu.Driver.PANVK, Gpu.Driver.SYSTEM, Gpu.Driver.TURNIP), true, false);
         Gpu.promoteRemembered(panvkSmall, Arrays.asList("panvk", "current", "small"), "current");
-        checkAttempt(panvkSmall.get(0), Gpu.Driver.PANVK, true, false, Gpu.Probe.APPS);
+        checkAttempt(panvkSmall.get(0), Gpu.Driver.PANVK, true, false, Gpu.Probe.EXPERIMENTAL);
         checkAttempt(panvkSmall.get(1), Gpu.Driver.PANVK, false, false, Gpu.Probe.EXPERIMENTAL);
+        // The opt-in CPU compositor is remembered the same way.
+        List<Gpu.Attempt> panvkSmallCpu = Gpu.attempts(Device.PHONE,
+                Arrays.asList(Gpu.Driver.PANVK, Gpu.Driver.SYSTEM, Gpu.Driver.TURNIP), true, false, true, true);
+        Gpu.promoteRemembered(panvkSmallCpu, Arrays.asList("panvk", "current", "small"), "current");
+        checkAttempt(panvkSmallCpu.get(0), Gpu.Driver.PANVK, true, false, Gpu.Probe.APPS);
+        checkAttempt(panvkSmallCpu.get(1), Gpu.Driver.PANVK, false, false, Gpu.Probe.EXPERIMENTAL);
 
         List<Gpu.Attempt> systemSmall = Gpu.attempts(Device.PHONE, system, true, false);
         Gpu.promoteRemembered(systemSmall, Arrays.asList("system", "current", "small"), "current");
@@ -228,7 +239,7 @@ public class GpuDriverTest {
                         Arrays.asList("panvk", "current", "small"), "current"),
                 true, false);
         Gpu.promoteRemembered(rememberedPanvk, Arrays.asList("panvk", "current", "small"), "current");
-        checkAttempt(rememberedPanvk.get(0), Gpu.Driver.PANVK, true, false, Gpu.Probe.APPS);
+        checkAttempt(rememberedPanvk.get(0), Gpu.Driver.PANVK, true, false, Gpu.Probe.EXPERIMENTAL);
         // A stale record does not promote a reduced mode over the device's own driver.
         List<Gpu.Attempt> stalePanvk = Gpu.attempts(Device.PHONE,
                 Gpu.orderDrivers(bundled, Gpu.DriverMode.AUTO, false,
@@ -251,13 +262,13 @@ public class GpuDriverTest {
         if (systemChosen.size() != 7) throw new AssertionError("unexpected chosen-System attempts");
         checkAttempt(systemChosen.get(3), Gpu.Driver.SYSTEM, true, false, Gpu.Probe.YES);
         checkAttempt(systemChosen.get(4), Gpu.Driver.SYSTEM, true, true, Gpu.Probe.APPS);
-        checkAttempt(systemChosen.get(6), Gpu.Driver.PANVK, true, false, Gpu.Probe.APPS);
+        checkAttempt(systemChosen.get(6), Gpu.Driver.PANVK, true, false, Gpu.Probe.EXPERIMENTAL);
         List<Gpu.Attempt> freshAuto = Gpu.attempts(Device.PHONE,
                 Gpu.orderDrivers(bundled, Gpu.DriverMode.AUTO, false,
                         java.util.Collections.emptyList(), "current"), true, false);
         if (freshAuto.size() != 7) throw new AssertionError("unexpected fresh-Auto attempts");
         checkAttempt(freshAuto.get(4), Gpu.Driver.SYSTEM, true, true, Gpu.Probe.APPS);
-        checkAttempt(freshAuto.get(6), Gpu.Driver.PANVK, true, false, Gpu.Probe.APPS);
+        checkAttempt(freshAuto.get(6), Gpu.Driver.PANVK, true, false, Gpu.Probe.EXPERIMENTAL);
         if (!Gpu.orderDrivers(bundled, Gpu.DriverMode.AUTO, true,
                 java.util.Collections.emptyList(), "current")
                 .equals(Arrays.asList(Gpu.Driver.TURNIP, Gpu.Driver.SYSTEM, Gpu.Driver.PANVK)))

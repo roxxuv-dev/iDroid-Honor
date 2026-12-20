@@ -96,11 +96,14 @@ do not start a new APK run.
 - The full-floor PanVK attempt is refused on this GPU (no `shaderOutputLayer`,
   512-thread compute workgroup limit); the small-floor attempt with
   `M2V_SMALL_FLOOR=1` is the working path.
-- For phones on the small-floor PanVK path, the default setting
-  `gpu_panvk_cpu_compositor=true` selects APPS mode: app processes use PanVK
-  while `backboardd` composites on the CPU. The switch is shown in Settings
-  whenever PanVK is selected or carried, and takes effect on the next host
-  start.
+- For phones on the small-floor PanVK path, these 2026-12-18 baseline APKs
+  defaulted the experimental setting `gpu_panvk_cpu_compositor=true`: app
+  processes used PanVK while `backboardd` composited on the CPU. After the
+  Liquid Glass quality report, the default was restored to full GPU composition
+  (`gpu_panvk_cpu_compositor=false`, upstream iDroid's `EXPERIMENTAL` path,
+  with `backboardd` on the GPU); CPU screen composition remains available as
+  an opt-in fallback switch in Settings. The switch is shown whenever PanVK is
+  selected or carried, and takes effect on the next host start.
 - The display path is unchanged: linear RGBA_8888 `AImageReader` buffers
   without `COMPOSER_OVERLAY`, 64-byte linear row alignment, no composer overlay,
   and polling of the PanVK acquire fence; a fence that does not signal within
