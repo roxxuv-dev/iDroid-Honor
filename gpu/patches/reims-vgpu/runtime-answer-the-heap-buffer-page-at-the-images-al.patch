@@ -1,0 +1,313 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "rox.xuvv" <289301167+roxxuv-dev@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 11:24:12 +0200
+Subject: [PATCH] runtime: answer the heap buffer page at the images' alignment
+
+The heap buffer page of Private storage answered through
+heapBufferSizeAndAlignWithLength:options: took rt's 256-byte buffer
+alignment. The guest places an Automatic heap's buffers at that
+answer, then places a texture over one at offset 0. An image in place
+over a buffer needs its image-memory alignment (4,096 on PanVK), so
+the placement is refused and the texture copied even when its rows and
+buffer offsets fit.
+
+Answer the heap buffer page at the larger of rt's alignment and the
+largest Device::image_memory_alignment of the SDK's pixel formats,
+keeping rt's length unchanged (4,096 bytes at alignment 4,096 on
+PanVK). rt's heap_buffer_size_and_align and the heap texture-buffer
+alignment stay as they are. Log the per-format image-memory alignments
+and heap buffer answer in the alignments diagnostic, and record the
+guest-visible alignment in the accuracy ledger.
+
+Upstream-Status: Pending
+Signed-off-by: rox.xuvv <289301167+roxxuv-dev@users.noreply.github.com>
+---
+ .../src/rt_platform/answers.rs                |  17 ++-
+ .../src/rt_platform/device.rs                 | 135 ++++++++++++++----
+ docs/accuracy-ledger.md                       |  11 +-
+ 3 files changed, 128 insertions(+), 35 deletions(-)
+
+diff --git a/crates/reims-vgpu-vulkan/src/rt_platform/answers.rs b/crates/reims-vgpu-vulkan/src/rt_platform/answers.rs
+index 99d603cac0193a330a4b22f335d59ec74eb81dba..9d9393a23e54acd40de1fcf24349108d2f50e6ea 100644
+--- a/crates/reims-vgpu-vulkan/src/rt_platform/answers.rs
++++ b/crates/reims-vgpu-vulkan/src/rt_platform/answers.rs
+@@ -202,7 +202,9 @@ pub struct Facts {
+     pub device_local: u64,
+     /// The host's page size.
+     pub page_size: u64,
+-    /// rt's `heapBufferSizeAndAlignWithLength:options:` of a page of Private storage.
++    /// rt's `heapBufferSizeAndAlignWithLength:options:` of a page of Private storage: rt's length
++    /// at the largest of rt's alignment and the largest image-memory alignment rt answers of the
++    /// SDK's pixel formats.
+     pub heap_buffer_page_private: SizeAndAlign,
+     /// The largest of rt's `minimumLinearTextureAlignmentForPixelFormat:` answers of the SDK's
+     /// pixel formats, and Metal's 16 where every one is smaller.
+@@ -287,8 +289,10 @@ fn bgra8_refused() -> Raise {
+ /// - rt's: `supportsPrimitiveType:` yes for the public types alone, which rt draws, and
+ ///   `areRasterOrderGroupsSupported` yes where rt enabled the pixel interlock (the module docs).
+ /// - rt's: the heap buffer query of a page of Private storage
+-///   ([`Facts::heap_buffer_page_private`]), Metal's answer on every device: the length unrounded,
+-///   at a multiple of 256 bytes.
++///   ([`Facts::heap_buffer_page_private`]): the length unrounded, at the largest of rt's 256
++///   bytes and the device's largest image-memory alignment of the SDK's pixel formats. Metal
++///   answers 256 on every device; the raised alignment lets a guest that places a heap's
++///   buffers by the answer put one at an offset an image over it can take.
+ pub fn caps(facts: &Facts) -> Arc<DeviceCaps> {
+     let v = &facts.limits;
+     let total = held(
+@@ -477,7 +481,7 @@ pub(crate) mod tests {
+             page_size: 4096,
+             heap_buffer_page_private: SizeAndAlign {
+                 size: 4096,
+-                align: 256,
++                align: 4096,
+             },
+             linear_alignment_largest: 16,
+             linear_alignment_bgra8: Some(16),
+@@ -491,7 +495,8 @@ pub(crate) mod tests {
+ 
+     /// On a device of Metal's limits or more, the counts are Metal's but the rate map layers, of
+     /// which rt makes none, the flags Metal's but the Vulkan platform's own, the primitive types
+-    /// the five public ones rt draws, and the heap buffer query answers rt's of the page.
++    /// the five public ones rt draws, and the heap buffer query answers the page at its own
++    /// alignment.
+     #[test]
+     fn a_roomy_device_answers_metal_s_counts() {
+         let caps = caps(&roomy());
+@@ -526,7 +531,7 @@ pub(crate) mod tests {
+             caps.heap_buffer_page_private(crate::core::raise::OnFault::Die),
+             Ok(SizeAndAlign {
+                 size: 4096,
+-                align: 256
++                align: 4096
+             })
+         );
+         assert_eq!(caps.min_linear_alignment_bgra8(), Ok(16));
+diff --git a/crates/reims-vgpu-vulkan/src/rt_platform/device.rs b/crates/reims-vgpu-vulkan/src/rt_platform/device.rs
+index 6b5a706dd6b836ee33ce73ded6064054e57921bc..540470cf58502e59eb421623e0d4876670e3690c 100644
+--- a/crates/reims-vgpu-vulkan/src/rt_platform/device.rs
++++ b/crates/reims-vgpu-vulkan/src/rt_platform/device.rs
+@@ -2684,11 +2684,20 @@ pub fn open(page_size: u64, host_memory_limit: Option<u64>) -> Result<RtObj<RtDe
+         let linear: Vec<(u64, Option<u64>)> = (SDK_PIXEL_FORMATS.iter())
+             .map(|&format| (format, linear_alignment(&device, format)))
+             .collect();
++        let image: Vec<(u64, Option<u64>)> = (SDK_PIXEL_FORMATS.iter())
++            .map(|&format| (format, image_alignment(&device, format)))
++            .collect();
+         let (largest, row) = (facts.linear_alignment_largest, facts.linear_alignment_bgra8);
+         log::debug!(
+             target: ALIGNMENTS_TARGET,
+             "{}",
+-            alignments_line(&linear, largest, row.unwrap_or(0))
++            alignments_line(
++                &linear,
++                &image,
++                largest,
++                row.unwrap_or(0),
++                facts.heap_buffer_page_private
++            )
+         );
+     }
+     // The driver's answers to a video plane's import queries, for the diagnostic lines
+@@ -3032,7 +3041,7 @@ fn facts(
+             let sized = device.heap_buffer_size_and_align(page_size, STORAGE_PRIVATE);
+             SizeAndAlign {
+                 size: sized.size,
+-                align: sized.align,
++                align: sized.align.max(image_alignment_largest(device)),
+             }
+         },
+         linear_alignment_largest: (crate::core::platform::caps::SDK_PIXEL_FORMATS.iter())
+@@ -3056,6 +3065,21 @@ fn linear_alignment(device: &rt::Device, format: u64) -> Option<u64> {
+     device.minimum_linear_texture_alignment(pf).ok()
+ }
+ 
++/// rt's image-memory alignment of the raw pixel format `format`
++/// (`Device::image_memory_alignment`); none where rt has no format of it or refuses it.
++fn image_alignment(device: &rt::Device, format: u64) -> Option<u64> {
++    let pf = crate::gpu::runtime_pixel_format(format)?;
++    device.image_memory_alignment(pf).ok()
++}
++
++/// The largest image-memory alignment [`image_alignment`] answers over the SDK's pixel formats,
++/// and 0 where it answers none.
++fn image_alignment_largest(device: &rt::Device) -> u64 {
++    (crate::core::platform::caps::SDK_PIXEL_FORMATS.iter())
++        .filter_map(|&format| image_alignment(device, format))
++        .fold(0, u64::max)
++}
++
+ /// The target of the line of the alignments the device answers the guest ([`alignments_line`]).
+ const ALIGNMENTS_TARGET: &str = "reims_vgpu_vulkan::rt_platform::alignments";
+ 
+@@ -3064,19 +3088,12 @@ const ALIGNMENTS_TARGET: &str = "reims_vgpu_vulkan::rt_platform::alignments";
+ /// `kRgfxIOSurfaceTextureAlignmentBytes`).
+ const BUNDLE_IOSURFACE_TEXTURE_ALIGNMENT: u64 = 16;
+ 
+-/// The line of the alignments the device answers the guest, which [`open`] logs at debug under
+-/// [`ALIGNMENTS_TARGET`], once a device: each SDK pixel format's
+-/// `minimumLinearTextureAlignmentForPixelFormat:`, rt's, `linear` (none where rt refuses the
+-/// format), the formats by their raw values grouped by their answer; the device's
+-/// `linearTextureAlignmentBytes`, `deviceLinearTextureAlignmentBytes` and the platform's IOSurface
+-/// alignments, the largest of those, `largest` ([`Facts::linear_alignment_largest`]); the
+-/// IOSurface row alignment the device info carries, BGRA8's, `row` (0 where rt refuses it); and the
+-/// bundle's own `iosurfaceTextureAlignmentBytes`. A diagnostic: a walk's log then says what each
+-/// answer was on its card.
+-fn alignments_line(linear: &[(u64, Option<u64>)], largest: u64, row: u64) -> String {
++/// The answers of `alignments` (each raw pixel format and its answer, none where rt refuses
++/// the format), grouped by answer in ascending order, the formats that answer none last.
++fn alignment_groups(alignments: &[(u64, Option<u64>)]) -> String {
+     let mut by_answer: std::collections::BTreeMap<u64, Vec<String>> = Default::default();
+     let mut refused = Vec::new();
+-    for &(format, answer) in linear {
++    for &(format, answer) in alignments {
+         match answer {
+             Some(answer) => by_answer
+                 .entry(answer)
+@@ -3091,11 +3108,37 @@ fn alignments_line(linear: &[(u64, Option<u64>)], largest: u64, row: u64) -> Str
+     if !refused.is_empty() {
+         groups.push(format!("none for {}", refused.join(", ")));
+     }
++    groups.join("; ")
++}
++
++/// The line of the alignments the device answers the guest, which [`open`] logs at debug under
++/// [`ALIGNMENTS_TARGET`], once a device: each SDK pixel format's
++/// `minimumLinearTextureAlignmentForPixelFormat:`, rt's, `linear` (none where rt refuses the
++/// format), grouped by answer; each SDK pixel format's image-memory alignment rt answers,
++/// `image` (none where rt refuses the format), grouped by answer; the device's
++/// `linearTextureAlignmentBytes`, `deviceLinearTextureAlignmentBytes` and the platform's IOSurface
++/// alignments, the largest of those, `largest` ([`Facts::linear_alignment_largest`]); the
++/// IOSurface row alignment the device info carries, BGRA8's, `row` (0 where rt refuses it); the
++/// bundle's own `iosurfaceTextureAlignmentBytes`; and the heap buffer answer the guest is given,
++/// `heap_buffer` (its size and alignment; [`Facts::heap_buffer_page_private`]). A diagnostic: a
++/// walk's log then says what each answer was on its card.
++fn alignments_line(
++    linear: &[(u64, Option<u64>)],
++    image: &[(u64, Option<u64>)],
++    largest: u64,
++    row: u64,
++    heap_buffer: SizeAndAlign,
++) -> String {
+     format!(
+-        "the alignments the guest is answered: linear texture alignment by pixel format: {}; the \
+-         device's linear texture alignment {largest}; the IOSurface row alignment {row}; the \
+-         bundle's IOSurface texture alignment {BUNDLE_IOSURFACE_TEXTURE_ALIGNMENT}",
+-        groups.join("; ")
++        "the alignments the guest is answered: linear texture alignment by pixel format: {}; \
++         image memory alignment by pixel format: {}; the device's linear texture alignment \
++         {largest}; the IOSurface row alignment {row}; the bundle's IOSurface texture alignment \
++         {BUNDLE_IOSURFACE_TEXTURE_ALIGNMENT}; the heap buffer answer for a page: {} bytes at \
++         alignment {}",
++        alignment_groups(linear),
++        alignment_groups(image),
++        heap_buffer.size,
++        heap_buffer.align
+     )
+ }
+ 
+@@ -4521,9 +4564,9 @@ mod tests {
+         assert_eq!(options.stage_memory_ceiling, ceiling);
+     }
+ 
+-    /// The line of the alignments the guest is answered groups the formats by their linear
+-    /// alignment, those rt refuses last, then gives the device-wide answer, the IOSurface row
+-    /// alignment and the bundle's own ([`alignments_line`]).
++    /// The line of the alignments the guest is answered groups the formats by their linear and
++    /// image-memory alignments, those rt refuses last, then gives the device-wide answer, the
++    /// IOSurface row alignment, the bundle's own and the heap buffer answer ([`alignments_line`]).
+     #[test]
+     fn the_alignments_line_groups_the_formats_by_their_answer() {
+         let linear = [
+@@ -4535,15 +4578,48 @@ mod tests {
+             (500, None),
+             (501, None),
+         ];
++        let image = [
++            (10, Some(4096)),
++            (70, Some(4096)),
++            (80, Some(4096)),
++            (115, Some(4096)),
++            (125, Some(8192)),
++            (500, Some(4096)),
++            (501, None),
++        ];
++        let heap = SizeAndAlign {
++            size: 4096,
++            align: 4096,
++        };
+         assert_eq!(
+-            alignments_line(&linear, 1024, 256),
++            alignments_line(&linear, &image, 1024, 256, heap),
+             "the alignments the guest is answered: linear texture alignment by pixel format: 256 \
+-             for 10, 70, 80; 512 for 125; 1024 for 115; none for 500, 501; the device's linear \
+-             texture alignment 1024; the IOSurface row alignment 256; the bundle's IOSurface \
+-             texture alignment 16"
++             for 10, 70, 80; 512 for 125; 1024 for 115; none for 500, 501; image memory alignment \
++             by pixel format: 4096 for 10, 70, 80, 115, 500; 8192 for 125; none for 501; the \
++             device's linear texture alignment 1024; the IOSurface row alignment 256; the \
++             bundle's IOSurface texture alignment 16; the heap buffer answer for a page: 4096 \
++             bytes at alignment 4096"
++        );
++        let one = alignments_line(
++            &[(80, Some(128))],
++            &[(80, Some(4096))],
++            128,
++            128,
++            SizeAndAlign {
++                size: 16384,
++                align: 256,
++            },
++        );
++        assert!(
++            one.contains(
++                "format: 128 for 80; image memory alignment by pixel format: 4096 for 80; the"
++            ),
++            "{one}"
++        );
++        assert!(
++            one.ends_with("the heap buffer answer for a page: 16384 bytes at alignment 256"),
++            "{one}"
+         );
+-        let one = alignments_line(&[(80, Some(128))], 128, 128);
+-        assert!(one.contains("format: 128 for 80; the"), "{one}");
+     }
+ 
+     /// The line of the answers rt chose its forms on gives each floor answer by its name, in
+@@ -5796,9 +5872,12 @@ mod tests {
+         assert_eq!(told, u64::from(device.rt().max_threadgroup_memory_length()));
+         assert_eq!(told, (shared.saturating_sub(4) / 16 * 16).min(32768));
+         assert!(caps.sample_counts[0] == Ok(true));
++        let sized = device
++            .rt()
++            .heap_buffer_size_and_align(device.facts().page_size, STORAGE_PRIVATE);
+         let page = SizeAndAlign {
+-            size: device.facts().page_size,
+-            align: 256,
++            size: sized.size,
++            align: sized.align.max(image_alignment_largest(device.rt())),
+         };
+         let on = OnFault::Die;
+         assert_eq!(caps.heap_buffer_page_private(on), Ok(page));
+diff --git a/docs/accuracy-ledger.md b/docs/accuracy-ledger.md
+index a77a87af018875e1bb838ef7ed54272df81c6e08..6b586567164b662ac9ad1c2bd96791b0afbd5c1c 100644
+--- a/docs/accuracy-ledger.md
++++ b/docs/accuracy-ledger.md
+@@ -118,7 +118,16 @@ reaches the code. Nor does a heap's (`MTLHeap`'s `newTextureWithDescriptor:offse
+ type): it is made over a buffer of the heap's bytes at its offset, of the same bytes, answering
+ the heap's modes, and `heapTextureSizeAndAlignWithDescriptor:` answers those bytes at a heap
+ buffer's alignment, 256, or the texture-buffer alignment, the larger
+-(`rt_platform/heap.rs`, `new_texture_buffer`). Among rt's gaps (`rt-refused-gap`),
++(`rt_platform/heap.rs`, `new_texture_buffer`). The `heapBufferSizeAndAlignWithLength:options:`
++answer the guest is given (the device info's `heap_buffer_page_private`) is the length unrounded
++at the largest of 256 and the device's image-memory alignment of each SDK pixel format, where
++Metal answers 256 on every device: 4,096 on PanVK. The guest places an Automatic heap's buffers at
++that alignment, so a buffer it places starts where an image over it at offset 0 meets the image's
++alignment. The runtime's own `Device::heap_buffer_size_and_align` keeps 256
++(`metal2vulkan-runtime`'s `buffer.rs`), and `heapTextureSizeAndAlignWithDescriptor:` for a texture
++buffer keeps the heap buffer's 256 or the texture-buffer alignment, the larger (above)
++(`rt_platform/device.rs`, `facts` and `image_alignment`; `rt_platform/answers.rs`, `caps`). Among
++rt's gaps (`rt-refused-gap`),
+ nothing encoded: a blit copy to or from a texture buffer (`Gap::TextureCopy`), and a copy
+ between regions of two textures over one buffer whose bytes meet where rt cannot cut the copy
+ into ordered slabs, or between two textures whose memory meets where one is placed in a heap

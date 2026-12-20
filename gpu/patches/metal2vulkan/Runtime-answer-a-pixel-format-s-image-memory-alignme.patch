@@ -1,0 +1,689 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "rox.xuvv" <289301167+roxxuv-dev@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 11:24:12 +0200
+Subject: [PATCH] Runtime: answer a pixel format's image memory alignment
+
+A texture placed over a buffer in place, and a heap texture's image,
+need their memory aligned to the image's memory alignment, which
+minimum_linear_texture_alignment does not answer. Expose
+Device::image_memory_alignment(pixel_format), asked with
+vkGetDeviceImageMemoryRequirements on create information alone (no
+image made, read or bound): the largest alignment of the format's
+optimal 2D image under the shader-read, read-and-render and
+read-and-write usages, its second plane where the format has one, and
+its linear images for the runtime's own memory and the imports it
+enables (dma-buf and host allocation on unified memory). A format the
+device makes no texture of refuses with Gap::TextureFormat, as the
+linear alignment does.
+
+Keep each format's answer in a bounded third Facts map (1,024 entries),
+counted by Gauges::texture_facts with the query and form maps and
+cleared with them; a refusal is not kept. Update the README and tests,
+and refresh api_signatures.tsv for the new method and the missing
+CommandBuffer::add_submitted_handler record.
+
+Upstream-Status: Pending
+Signed-off-by: rox.xuvv <289301167+roxxuv-dev@users.noreply.github.com>
+---
+ crates/metal2vulkan-runtime/README.md         |  25 ++-
+ crates/metal2vulkan-runtime/src/counters.rs   |  12 +-
+ crates/metal2vulkan-runtime/src/facts.rs      |  71 +++++--
+ .../metal2vulkan-runtime/src/tests/d3d11.rs   |   1 +
+ .../metal2vulkan-runtime/src/tests/labels.rs  |   3 +
+ .../src/tests/texture_facts.rs                | 198 +++++++++++++++++-
+ crates/metal2vulkan-runtime/src/texture.rs    | 152 ++++++++++++++
+ crates/metal2vulkan/tests/api_signatures.tsv  |   2 +
+ 8 files changed, 437 insertions(+), 27 deletions(-)
+
+diff --git a/crates/metal2vulkan-runtime/README.md b/crates/metal2vulkan-runtime/README.md
+index 53578e41af297ccc48b16b0304a40e24cefa6b40..11b230e7f7795f705449772cae9c082bf48620c0 100644
+--- a/crates/metal2vulkan-runtime/README.md
++++ b/crates/metal2vulkan-runtime/README.md
+@@ -377,14 +377,16 @@ in its memory.
+   `texture_place_lock_waits` (that wait alone) and `home_lock_waits` (its entry's wait for the
+   work lock in the next commit's upload, which moves it to its home layout). A texture block it takes is among the `takes`; its place in a block,
+   found under the texture blocks' lock, is not timed. What a plan asks the device is kept for the
+-  device's life, in two maps that each forget the least recently used entry past their capacity:
++  device's life, in three maps that each forget the least recently used entry past their capacity:
+   the image format query's answer, by everything the query reads (format, image type, tiling,
+-  usage, flags and the formats the image lists; at most 4,096), and the part of a plan the device's
++  usage, flags and the formats the image lists; at most 4,096), the part of a plan the device's
+   profile alone decides, by pixel format, texture type, usage, swizzle and sample count (at most
+-  1,024; a refusal is asked again). So a descriptor of a class made before asks the device
+-  nothing; its extent, levels and layers are compared at each plan against the kept limits, and its
+-  memory requirements are asked per image. `Gauges::texture_facts` counts both maps' entries, and
+-  they go with the device. A lookup holds its map's lock for a hash lookup and a copy of the entry,
++  1,024; a refusal is asked again), and the image memory alignment of a pixel format
++  (`Device::image_memory_alignment`, at most 1,024; a refusal is asked again). So a descriptor of
++  a class made before asks the device nothing; its extent, levels and layers are compared at each
++  plan against the kept limits, and its memory requirements are asked per image.
++  `Gauges::texture_facts` counts all three maps' entries, and they go with the device. A lookup
++  holds its map's lock for a hash lookup and a copy of the entry,
+   and a miss asks with no lock held. Vulkan states no sentence that the query's answer is constant
+   for a physical device; the runtime takes it so, as it already took the answer to hold between a
+   plan and the `vkCreateImage` that follows it. An exported surface's in-place make adds
+@@ -2835,6 +2837,17 @@ that may reach one through a handle (`Metrics::two_plane_contents`,
+     (`crates/metal2vulkan-conformance/probes/managed_texture_stale_write.m`), and the macOS 27
+     SDK says Managed storage has no effect on Apple silicon; the documented contract, not that
+     answer, is the rule here.
++- `Device::image_memory_alignment(pixel_format)` answers the device's memory alignment of the
++  format's images: the largest of the alignment of its optimal image's memory requirements (of a
++  2D texture of one level and sample, planned for the shader-read, read-and-render and
++  read-and-write usages the device makes), its second plane's where the format has one, and the
++  linear images the device makes for the format, for its own memory and the imports it enables
++  (a dma-buf's and host memory's). Each query is `vkGetDeviceImageMemoryRequirements` on create
++  information alone: no image is made, read or bound. The answer is kept once per pixel format
++  for the device's life, and a format the device makes no texture of is `Gap::TextureFormat`, as
++  `minimum_linear_texture_alignment` refuses it. The answer is the alignment a texture over a
++  buffer in place or a heap texture's image must meet, which `minimum_linear_texture_alignment`
++  leaves out.
+ - `Device::minimum_linear_texture_alignment(pixel_format)` answers
+   `minimumLinearTextureAlignmentForPixelFormat:` with the device's linear row rounding: the smallest
+   power of two from the format's texel bytes to 4,096 at which the device lays the rows of a 3-row
+diff --git a/crates/metal2vulkan-runtime/src/counters.rs b/crates/metal2vulkan-runtime/src/counters.rs
+index 66315fb982d7bfc2da65981a5da09b10ef89f47c..ae95189ba716f96d206f9fc47ae6d92cbd48e1db 100644
+--- a/crates/metal2vulkan-runtime/src/counters.rs
++++ b/crates/metal2vulkan-runtime/src/counters.rs
+@@ -5366,11 +5366,13 @@ pub struct Gauges {
+     /// Entries of the device's map of compiled contents, compute and render, which holds at most
+     /// 1,024 and forgets the least recently used past them.
+     pub kernel_entries: u64,
+-    /// Entries of the device's two maps of what a texture's plan asks it: its image format query's
+-    /// answers, by the query (at most 4,096), and the part of a plan its profile alone decides, by
+-    /// pixel format, texture type, usage, swizzle and sample count (at most 1,024). Each forgets
+-    /// the least recently used past its capacity, and both go with the device. No Metal
+-    /// counterpart.
++    /// Entries of the device's three maps of what a texture's plan asks it: its image format
++    /// query's answers, by the query (at most 4,096); the part of a plan its profile alone
++    /// decides, by pixel format, texture type, usage, swizzle and sample count (at most 1,024);
++    /// and the image memory alignment of a pixel format
++    /// ([`Device::image_memory_alignment`](crate::Device::image_memory_alignment), at most
++    /// 1,024). Each forgets the least recently used past its capacity and keeps no refusal, and
++    /// all go with the device. No Metal counterpart.
+     pub texture_facts: u64,
+     /// Compiled render pipelines: each the translation of one render pipeline content (its
+     /// descriptor's functions, their constant values and the fields that change the compile),
+diff --git a/crates/metal2vulkan-runtime/src/facts.rs b/crates/metal2vulkan-runtime/src/facts.rs
+index 0bfd1814c1d3a5ca1c80ffd2b490f7e77e3eaddc..7442f502b72b51cd41775d0ccc2b8195da6129ec 100644
+--- a/crates/metal2vulkan-runtime/src/facts.rs
++++ b/crates/metal2vulkan-runtime/src/facts.rs
+@@ -1,33 +1,39 @@
+-//! What the device answers a texture's plan (`crate::texture`'s `plan`), kept for the device's
+-//! life, so that a make asks the device and walks the profile once per class of texture rather
+-//! than once per texture.
++//! What the device answers a texture's plan (`crate::texture`'s `plan`) and its image's memory
++//! alignment ([`Device::image_memory_alignment`](crate::Device::image_memory_alignment)), kept
++//! for the device's life, so that a make asks the device and walks the profile once per class of
++//! texture rather than once per texture.
+ //!
+-//! Two maps, each of a fixed capacity, the least recently used entry forgotten past it
++//! Three maps, each of a fixed capacity, the least recently used entry forgotten past it
+ //! ([`Lru`]):
+ //!
+ //! - the image format query's answer (`vkGetPhysicalDeviceImageFormatProperties2`) to each query
+ //!   asked: its format, image type, tiling, usage, flags and the formats the image lists, the
+ //!   whole of what the query reads ([`ImageQuery`]), so that no other structure can be chained
+-//!   to a query the map answers; and
++//!   to a query the map answers;
+ //! - the part of a plan the device profile alone decides (its form, the formats its image lists
+ //!   and whether it is extended for their storage: `crate::texture`'s `form` and `listed`), for
+ //!   each pixel format, texture type, usage, swizzle, sample count and extension asked
+ //!   ([`FormKey`]), the descriptor's fields those read. A form the profile refuses is not kept:
+-//!   its refusal is asked again.
++//!   its refusal is asked again; and
++//! - the alignment of the device's images of a pixel format in memory, over its optimal image,
++//!   its second plane where the format has one, and its linear images for its own memory and the
++//!   imports it enables, asked with `vkGetDeviceImageMemoryRequirements` and kept by the pixel
++//!   format. A format the device refuses is not kept: its refusal is asked again.
+ //!
+-//! Neither holds anything that depends on an image or its memory: the extent, levels and layers
++//! None holds anything that depends on an image or its memory: the extent, levels and layers
+ //! of each texture are compared against the kept answer's limits at each make, and memory
+ //! requirements are asked per image. The image format query is a property of the physical device
+ //! and of its arguments; the specification states no sentence that its answer is constant, but
+ //! calls such queries invariant in passing (section 5.2, Devices, of a device group's physical
+ //! devices), and the runtime already relied on its answer holding between a plan and the
+-//! `vkCreateImage` that follows it.
++//! `vkCreateImage` that follows it. The memory alignment of the device's images is likewise a
++//! property of the physical device, its format and tiling.
+ //!
+ //! A lookup holds the map's lock for a hash lookup and a clone of the entry; a miss asks the
+ //! device or the profile with no lock held, then keeps the answer under the lock, which a keep past
+ //! the capacity holds for one scan of the entries to find the least recently used.
+-//! [`Gauges::texture_facts`](crate::Gauges::texture_facts) counts the entries of both maps, and the
+-//! device's teardown forgets them.
++//! [`Gauges::texture_facts`](crate::Gauges::texture_facts) counts the entries of all three maps,
++//! and the device's teardown forgets them.
+ 
+ use crate::counters::{Counters, Gauge};
+ use crate::device::lock;
+@@ -41,6 +47,8 @@ use std::sync::Mutex;
+ pub(crate) const QUERY_ENTRIES: usize = 4096;
+ /// The forms the device keeps.
+ pub(crate) const FORM_ENTRIES: usize = 1024;
++/// The image memory alignments the device keeps.
++pub(crate) const ALIGNMENT_ENTRIES: usize = 1024;
+ 
+ /// One image format query: everything `vkGetPhysicalDeviceImageFormatProperties2` reads of it.
+ #[derive(Clone, PartialEq, Eq, Hash)]
+@@ -102,19 +110,21 @@ pub(crate) struct FormKey {
+ pub(crate) struct Facts {
+     queries: Mutex<Lru<ImageQuery, Answer>>,
+     forms: Mutex<Lru<FormKey, Plan>>,
++    alignments: Mutex<Lru<PixelFormat, u64>>,
+ }
+ 
+ impl Facts {
+-    /// Empty maps of [`QUERY_ENTRIES`] and [`FORM_ENTRIES`].
++    /// Empty maps of [`QUERY_ENTRIES`], [`FORM_ENTRIES`] and [`ALIGNMENT_ENTRIES`].
+     pub(crate) fn new() -> Facts {
+-        Facts::of(QUERY_ENTRIES, FORM_ENTRIES)
++        Facts::of(QUERY_ENTRIES, FORM_ENTRIES, ALIGNMENT_ENTRIES)
+     }
+ 
+-    /// Empty maps of `queries` and `forms` entries.
+-    pub(crate) fn of(queries: usize, forms: usize) -> Facts {
++    /// Empty maps of `queries`, `forms` and `alignments` entries.
++    pub(crate) fn of(queries: usize, forms: usize, alignments: usize) -> Facts {
+         Facts {
+             queries: Mutex::new(Lru::new(queries)),
+             forms: Mutex::new(Lru::new(forms)),
++            alignments: Mutex::new(Lru::new(alignments)),
+         }
+     }
+ 
+@@ -151,11 +161,29 @@ impl Facts {
+         Ok(kept)
+     }
+ 
++    /// The image memory alignment of `format`: the one kept, or `ask`'s, asked with no lock held
++    /// and kept where it answers; a refusal is not kept.
++    pub(crate) fn alignment<E>(
++        &self,
++        format: PixelFormat,
++        counters: Option<&Counters>,
++        ask: impl FnOnce() -> Result<u64, E>,
++    ) -> Result<u64, E> {
++        if let Some(alignment) = lock(&self.alignments).get(&format, ()) {
++            return Ok(alignment);
++        }
++        let alignment = ask()?;
++        let (kept, gone) = lock(&self.alignments).keep(format, alignment, ());
++        rise(counters, gone.is_none());
++        Ok(kept)
++    }
++
+     /// Forgets every entry, at the device's end.
+     pub(crate) fn clear(&self, counters: &Counters) {
+         let queries = lock(&self.queries).clear().len();
+         let forms = lock(&self.forms).clear().len();
+-        for _ in 0..queries + forms {
++        let alignments = lock(&self.alignments).clear().len();
++        for _ in 0..queries + forms + alignments {
+             counters.fall(Gauge::TextureFacts);
+         }
+     }
+@@ -166,6 +194,12 @@ impl Facts {
+         (lock(&self.queries).len(), lock(&self.forms).len())
+     }
+ 
++    /// For the device tests: the image memory alignments the device keeps.
++    #[cfg(all(test, any(m2v_gpu, m2v_cpu_icd)))]
++    pub(crate) fn alignment_held(&self) -> usize {
++        lock(&self.alignments).len()
++    }
++
+     /// For the device tests: at most `queries` and `forms` entries from now on, set before any
+     /// texture is made.
+     #[cfg(all(test, any(m2v_gpu, m2v_cpu_icd)))]
+@@ -173,6 +207,13 @@ impl Facts {
+         lock(&self.queries).set_cap(queries);
+         lock(&self.forms).set_cap(forms);
+     }
++
++    /// For the device tests: at most `alignments` entries from now on, set before any alignment
++    /// is asked.
++    #[cfg(all(test, any(m2v_gpu, m2v_cpu_icd)))]
++    pub(crate) fn set_alignment_cap(&self, alignments: usize) {
++        lock(&self.alignments).set_cap(alignments);
++    }
+ }
+ 
+ /// One more entry in [`Gauges::texture_facts`](crate::Gauges::texture_facts) where `new`: a keep
+diff --git a/crates/metal2vulkan-runtime/src/tests/d3d11.rs b/crates/metal2vulkan-runtime/src/tests/d3d11.rs
+index 0b6922924b66197b5eb9a49e7e9a46aa46416e93..e36654a38f390ff1525f65c579786821fb040e18 100644
+--- a/crates/metal2vulkan-runtime/src/tests/d3d11.rs
++++ b/crates/metal2vulkan-runtime/src/tests/d3d11.rs
+@@ -1346,6 +1346,7 @@ mod on_device {
+         use crate::d3d11::import_query;
+         use crate::hazard::HeapId;
+         use crate::tests::command::on_device::each_device;
++        use crate::tests::labels::Label;
+         use crate::tests::real_size::on_device::{
+             copy_out, differs, library, read, sampled, Cells, Plane, Readers, PICTURES,
+         };
+diff --git a/crates/metal2vulkan-runtime/src/tests/labels.rs b/crates/metal2vulkan-runtime/src/tests/labels.rs
+index 7566298dccd6a18f99e7f34f7a85aec6331f4943..2895c0e25d229bddfc781f6b55dce6c591e2266f 100644
+--- a/crates/metal2vulkan-runtime/src/tests/labels.rs
++++ b/crates/metal2vulkan-runtime/src/tests/labels.rs
+@@ -1065,6 +1065,9 @@ labels! {
+     TextureBuffers = "texture_buffers",
+     TextureBuffersReadAndWritten = "texture_buffers_read_and_written",
+     TextureFactsAgain = "texture_facts_again",
++    TextureFactsImageAlignment = "texture_facts_image_alignment",
++    TextureFactsImageAlignmentPastCap = "texture_facts_image_alignment_past_cap",
++    TextureFactsImageAlignmentSweep = "texture_facts_image_alignment_sweep",
+     TextureFactsLinearAlignment = "texture_facts_linear_alignment",
+     TextureFactsPastCap = "texture_facts_past_cap",
+     TextureFactsSweep = "texture_facts_sweep",
+diff --git a/crates/metal2vulkan-runtime/src/tests/texture_facts.rs b/crates/metal2vulkan-runtime/src/tests/texture_facts.rs
+index 20b8d959e1d5f29de71b8d6ad71bb8525309fe91..de415328ac411839f689223b7e7ed286ad73f5e1 100644
+--- a/crates/metal2vulkan-runtime/src/tests/texture_facts.rs
++++ b/crates/metal2vulkan-runtime/src/tests/texture_facts.rs
+@@ -4,7 +4,9 @@
+ //! a plan from them is the plan from answers asked now, for every pixel format of every texture
+ //! type and of several usages (each plan under the device cfgs is compared so, `texture::plan`);
+ //! and a pixel format's minimum linear texture alignment is planned once for each usage it tries,
+-//! not once for each width.
++//! not once for each width; and a pixel format's image memory alignment is answered from create
++//! information alone, kept under its bounded map and at least its linear image's and heap
++//! placement alignment.
+ 
+ #[cfg(any(m2v_gpu, m2v_cpu_icd))]
+ mod on_device {
+@@ -202,4 +204,198 @@ mod on_device {
+             }
+         });
+     }
++
++    /// Each pixel format's image memory alignment (`Device::image_memory_alignment`) is answered
++    /// from create information alone: a cold sweep makes no image, keeps one answer for each
++    /// format the device makes textures of, refuses the others with `Gap::TextureFormat` naming
++    /// the format, and asks each answer again as the same.
++    #[test]
++    fn every_device_answers_image_memory_alignment_without_an_image() {
++        each_device(Label::TextureFactsImageAlignment, |name, _, device| {
++            let core = device.core();
++            assert_eq!(
++                core.facts.alignment_held(),
++                0,
++                "{name}: nothing aligned yet"
++            );
++            let counters = device.counters();
++            let images = || counters.metrics().image_creates.count;
++            let before = images();
++            let (mut ok, mut refused) = (0, 0);
++            for &pf in PixelFormat::ALL {
++                let first = device.image_memory_alignment(pf);
++                match &first {
++                    Ok(alignment) => {
++                        let alignment = *alignment;
++                        assert!(
++                            alignment > 0 && alignment.is_power_of_two(),
++                            "{name}: {pf:?} alignment {alignment} is not a power of two"
++                        );
++                        ok += 1;
++                    }
++                    Err(crate::Error::Unsupported(crate::Gap::TextureFormat {
++                        pixel_format,
++                        ..
++                    })) => {
++                        assert_eq!(*pixel_format, pf, "{name}: refusal names another format");
++                        refused += 1;
++                    }
++                    Err(error) => panic!("{name}: {pf:?} refused with {error}"),
++                }
++                let second = device.image_memory_alignment(pf);
++                assert_eq!(
++                    first.is_ok(),
++                    second.is_ok(),
++                    "{name}: {pf:?} answered differently on its second ask"
++                );
++                if let (Ok(first), Ok(second)) = (&first, &second) {
++                    assert_eq!(first, second, "{name}: {pf:?} changed its answer");
++                }
++            }
++            let made = images() - before;
++            assert_eq!(
++                made, 0,
++                "{name}: {made} images made by the alignment queries"
++            );
++            assert_eq!(core.facts.alignment_held(), ok, "{name}: kept answers");
++            assert!(ok > 0, "{name}: no pixel format aligned");
++            println!("{name}: {ok} pixel formats aligned, {refused} refused, {made} images made");
++        });
++    }
++
++    /// Past a capacity of two kept alignments, the device's alignment map holds two, the least
++    /// recently used format's answer is asked again, and `Gauges::texture_facts` counts every
++    /// entry of its three maps.
++    #[test]
++    fn every_device_bounds_its_kept_image_alignments() {
++        each_device(
++            Label::TextureFactsImageAlignmentPastCap,
++            |name, _, device| {
++                let core = device.core();
++                assert_eq!(core.facts.alignment_held(), 0, "{name}");
++                core.facts.set_caps(2, 2);
++                core.facts.set_alignment_cap(2);
++                let counters = device.counters();
++                let formats = [
++                    PixelFormat::RGBA8Unorm,
++                    PixelFormat::R32Float,
++                    PixelFormat::RG16Float,
++                    PixelFormat::R8Unorm,
++                ];
++                for pf in formats {
++                    let answer = device
++                        .image_memory_alignment(pf)
++                        .unwrap_or_else(|error| panic!("{name}: {pf:?}: {error}"));
++                    assert!(answer > 0, "{name}: {pf:?}");
++                }
++                let held = || {
++                    (
++                        core.facts.held(),
++                        core.facts.alignment_held(),
++                        counters.gauges().texture_facts,
++                    )
++                };
++                assert_eq!(held(), ((2, 2), 2, 6), "{name}");
++                let asked = core.image_format_asks.load(Relaxed);
++                device
++                    .image_memory_alignment(formats[0])
++                    .unwrap_or_else(|error| panic!("{name}: {error}"));
++                assert!(
++                    core.image_format_asks.load(Relaxed) > asked,
++                    "{name}: the first format's answers were forgotten and asked again"
++                );
++                assert_eq!(held(), ((2, 2), 2, 6), "{name}");
++                println!("{name}: past capacities of 2, 2 and 2 the kept answers hold 2, 2 and 2");
++            },
++        );
++    }
++
++    /// Every pixel format's image memory alignment covers its linear image's and its optimal
++    /// image's heap placement alignment, the kept answer is the one a fresh ask gives and takes no
++    /// plan once kept.
++    #[test]
++    fn every_device_image_memory_alignment_covers_its_images() {
++        each_device(Label::TextureFactsImageAlignmentSweep, |name, _, device| {
++            let core = device.core();
++            let counters = device.counters();
++            let granularity = core.granularity.max(1);
++            let images = counters.metrics().image_creates.count;
++            let (mut ok, mut refused) = (0, 0);
++            let mut answers = Vec::new();
++            for &pf in PixelFormat::ALL {
++                let answer = match device.image_memory_alignment(pf) {
++                    Ok(answer) => {
++                        assert!(
++                            answer > 0 && answer.is_power_of_two(),
++                            "{name}: {pf:?} alignment {answer}"
++                        );
++                        ok += 1;
++                        Some(answer)
++                    }
++                    Err(crate::Error::Unsupported(crate::Gap::TextureFormat {
++                        pixel_format,
++                        ..
++                    })) => {
++                        assert_eq!(pixel_format, pf, "{name}");
++                        refused += 1;
++                        None
++                    }
++                    Err(error) => panic!("{name}: {pf:?}: {error}"),
++                };
++                answers.push((pf, answer));
++            }
++            assert_eq!(
++                counters.metrics().image_creates.count - images,
++                0,
++                "{name}: the alignment queries made an image"
++            );
++            let (mut linear_checked, mut fits_checked) = (0, 0);
++            for (pf, answer) in answers {
++                let Some(answer) = answer else {
++                    continue;
++                };
++                let plans = counters.metrics().texture_plans.count;
++                let again = device.image_memory_alignment(pf);
++                assert_eq!(
++                    again.ok(),
++                    Some(answer),
++                    "{name}: {pf:?} kept answer changed"
++                );
++                assert_eq!(
++                    counters.metrics().texture_plans.count,
++                    plans,
++                    "{name}: {pf:?} kept alignment planned again"
++                );
++                let mut d = TextureDescriptor::new(TextureType::Type2D, pf, 16, 16);
++                d.usage = TextureUsage::SHADER_READ;
++                if let Some(linear) = device.linear_memory_alignment(&d) {
++                    assert!(
++                        linear <= answer,
++                        "{name}: {pf:?} linear alignment {linear} above answer {answer}"
++                    );
++                    linear_checked += 1;
++                }
++                if let Some((_, linear)) = device.linear_layout_of(&d) {
++                    assert!(
++                        linear <= answer,
++                        "{name}: {pf:?} linear layout alignment {linear} above answer {answer}"
++                    );
++                }
++                if let Ok(fit) = device.heap_texture_size_and_align(&d) {
++                    assert!(
++                        fit.align <= answer.max(granularity),
++                        "{name}: {pf:?} heap alignment {} above answer {answer} and granularity \
++                         {granularity}",
++                        fit.align
++                    );
++                    fits_checked += 1;
++                }
++            }
++            assert!(ok > 0, "{name}: no pixel format aligned");
++            println!(
++                "{name}: {ok} aligned ({linear_checked} linear, {fits_checked} heap fits), \
++                 {refused} refused"
++            );
++        });
++    }
+ }
+diff --git a/crates/metal2vulkan-runtime/src/texture.rs b/crates/metal2vulkan-runtime/src/texture.rs
+index bffb1de1803195357c9261feab154eafbb2378a3..1bbf2cf15cd542542c15cb7c047729498331c362 100644
+--- a/crates/metal2vulkan-runtime/src/texture.rs
++++ b/crates/metal2vulkan-runtime/src/texture.rs
+@@ -1889,6 +1889,60 @@ impl Device {
+         Ok(answer)
+     }
+ 
++    /// No Metal counterpart of its own: the memory alignment the device's images of `pixel_format`
++    /// take, the largest of its optimal image's, its second plane's where the format has one, and
++    /// its linear images' (of the runtime's own memory and, where the device enables the import,
++    /// a dma-buf's or host memory's). Metal's `heapTextureSizeAndAlignWithDescriptor:` answers
++    /// each texture's alignment from its image's requirements; this answer is one for the format
++    /// and the device's images, asked with `vkGetDeviceImageMemoryRequirements` on create
++    /// information alone, so no image is made, read or bound. The answer is kept once per format
++    /// for the device's life.
++    ///
++    /// A texture over a buffer in place needs its place in the memory to be a multiple of its
++    /// linear image's memory alignment (`VkMemoryRequirements::alignment`), which
++    /// [`Device::minimum_linear_texture_alignment`] leaves out; a buffer placed by these answers
++    /// starts at a multiple of the device's buffer alignment, which may be below it. A heap
++    /// texture's image lies at a multiple of this answer in its heap, where
++    /// [`Device::heap_texture_size_and_align`] places it.
++    ///
++    /// Err: [`Gap::TextureFormat`] for a format the device makes no texture of, as
++    /// [`Device::minimum_linear_texture_alignment`] refuses it.
++    pub fn image_memory_alignment(&self, pixel_format: PixelFormat) -> Result<u64, Error> {
++        let core = self.core();
++        core.facts
++            .alignment(pixel_format, Some(&core.counters), || {
++                let read = TextureUsage::SHADER_READ;
++                let usages = [
++                    read,
++                    read | TextureUsage::RENDER_TARGET,
++                    read | TextureUsage::SHADER_WRITE,
++                ];
++                let mut answer: Option<u64> = None;
++                for usage in usages {
++                    let mut d = TextureDescriptor::new(
++                        TextureType::Type2D,
++                        pixel_format,
++                        IMAGE_ALIGNMENT_EXTENT,
++                        IMAGE_ALIGNMENT_EXTENT,
++                    );
++                    d.usage = usage;
++                    let (shape, plan, _) = match self.prepare(&d) {
++                        Ok(prepared) => prepared,
++                        Err(error) if usage == read => return Err(error),
++                        Err(_) => continue,
++                    };
++                    match image_memory_alignment_of(core, &d, &shape, &plan) {
++                        Ok(alignment) => {
++                            answer = Some(answer.map_or(alignment, |best| best.max(alignment)));
++                        }
++                        Err(error) if usage == read => return Err(error),
++                        Err(_) => {}
++                    }
++                }
++                Ok(answer.unwrap_or(16))
++            })
++    }
++
+     /// For the device tests: [`Device::minimum_linear_texture_alignment`]'s answer as it was
+     /// reached before one plan of a usage served every width, a plan of each width, with no
+     /// answer kept: the reference its answer is compared with.
+@@ -4005,6 +4059,10 @@ fn linear_extent(
+ /// each.
+ const LINEAR_WIDTHS: [u32; 9] = [1, 3, 17, 64, 65, 100, 129, 1000, 1920];
+ 
++/// The extent of the 2D texture whose images [`Device::image_memory_alignment`] asks the device's
++/// memory requirements of: an even width, one level and one sample.
++const IMAGE_ALIGNMENT_EXTENT: u32 = 16;
++
+ /// The smallest power of two from `texel` (a texel's bytes, rounded up to one) to 4,096 at which
+ /// every `(row, pitch)`, a linear image's row bytes and the pitch the device lays it at, has its
+ /// pitch at the row rounded up to it; `None` where none has. A device that lays a row at the row
+@@ -6109,6 +6167,100 @@ fn image_requirements(
+     )
+ }
+ 
++/// The memory alignment of the optimal image of `d`, `shape` and `plan`, the second plane's
++/// where its format has one, and each linear image the runtime makes for it (the runtime's own
++/// memory and the external handles it imports), the largest; every one asked of the create
++/// information alone, no image made. Err where the device's image format query makes no second
++/// plane of the format at the descriptor's extent and layers.
++fn image_memory_alignment_of(
++    core: &Core,
++    d: &TextureDescriptor,
++    shape: &Shape,
++    plan: &Plan,
++) -> Result<u64, Error> {
++    let (own, _) = image_requirements(core, d, shape, plan);
++    let mut alignment = own.alignment;
++    if let Some(second) = plan.second_of(d) {
++        let query = crate::facts::ImageQuery {
++            format: second.format,
++            ty: shape.image_type,
++            tiling: vk::ImageTiling::OPTIMAL,
++            usage: second.usage,
++            flags: second.flags(shape),
++            view_formats: Vec::new(),
++        };
++        let properties = core
++            .image_format_properties(&query)
++            .ok_or(Error::Unsupported(Gap::TextureFormat {
++                pixel_format: d.pixel_format,
++                cause: TextureFormatCause::SecondPlane,
++            }))?;
++        size_within(shape.extent, shape.layers, &properties)?;
++        let (plane, _) = image_requirements(core, d, shape, &second);
++        alignment = alignment.max(plane.alignment);
++    }
++    let fits = |max: vk::Extent3D| d.width <= max.width && d.height <= max.height;
++    if let Some(max) = linear_extent(core, shape, plan, None) {
++        if fits(max) {
++            let mut list = plan.format_list();
++            let mut external = vk::ExternalMemoryImageCreateInfo::default();
++            let info = linear_info(
++                image_info(d, shape, plan, &mut list),
++                plan,
++                None,
++                &mut external,
++            );
++            alignment = alignment.max(image_alignment_of_info(core, &info));
++        }
++    }
++    for handle in external_alignment_handles(core).into_iter().flatten() {
++        let Some(max) = linear_extent(core, shape, plan, Some(handle)) else {
++            continue;
++        };
++        if !fits(max) {
++            continue;
++        }
++        let mut list = plan.format_list();
++        let mut external = vk::ExternalMemoryImageCreateInfo::default();
++        let info = linear_info(
++            image_info(d, shape, plan, &mut list),
++            plan,
++            Some(handle),
++            &mut external,
++        );
++        alignment = alignment.max(image_alignment_of_info(core, &info));
++    }
++    Ok(alignment)
++}
++
++/// The external handles [`Device::image_memory_alignment`] asks a linear image's memory alignment
++/// for: those whose import the device enables and for which the runtime makes a texture over an
++/// imported buffer in place.
++fn external_alignment_handles(core: &Core) -> [Option<vk::ExternalMemoryHandleTypeFlags>; 2] {
++    #[cfg(unix)]
++    let dma_buf = (core.imports.dma_buf.is_some() && core.exports.foreign)
++        .then_some(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
++    #[cfg(not(unix))]
++    let dma_buf = None;
++    let host = (core.imports.host.is_some() && core.unified_memory())
++        .then_some(vk::ExternalMemoryHandleTypeFlags::HOST_ALLOCATION_EXT);
++    [dma_buf, host]
++}
++
++/// The memory alignment of the image `info` describes, asked of the device's
++/// `vkGetDeviceImageMemoryRequirements` with no image made. `info` is a create information the
++/// device's image format query accepts for its format, type, tiling, usage and flags.
++fn image_alignment_of_info(core: &Core, info: &vk::ImageCreateInfo<'_>) -> u64 {
++    let query = vk::DeviceImageMemoryRequirements::default().create_info(info);
++    let mut needs = vk::MemoryRequirements2::default();
++    // SAFETY: the device is live and `info` is one its image format query accepts; the query
++    // makes no image.
++    unsafe {
++        (core.device).get_device_image_memory_requirements(&query, &mut needs);
++    }
++    needs.memory_requirements.alignment
++}
++
+ /// Where a heap texture's second plane ([`Image`]'s `plane`) lies past the texture's own first
+ /// byte, the two in one heap range: the own image's bytes `own` rounded up to the plane's
+ /// alignment. The heap's answers ([`Device::heap_texture_size_and_align`]) are both images'.
+diff --git a/crates/metal2vulkan/tests/api_signatures.tsv b/crates/metal2vulkan/tests/api_signatures.tsv
+index 8dd6f7428c02a921a879e8b5463b91cc02de0f11..8df285bddc079cf4c91348ee38cad3845113aae5 100644
+--- a/crates/metal2vulkan/tests/api_signatures.tsv
++++ b/crates/metal2vulkan/tests/api_signatures.tsv
+@@ -6289,6 +6289,7 @@ method	metal2vulkan-runtime::ColorAttachmentDescriptor::new	pub fn new(pixel_for
+ method	metal2vulkan-runtime::ColorAttachmentDescriptor::specialized	#[must_use] pub fn specialized(&self) -> ColorAttachmentDescriptor
+ method	metal2vulkan-runtime::CommandBuffer::add_completed_handler	pub fn add_completed_handler(&self, handler: impl FnOnce(&CommandBuffer) + Send + 'static) -> Result<(), Error>
+ method	metal2vulkan-runtime::CommandBuffer::add_scheduled_handler	pub fn add_scheduled_handler(&self, handler: impl FnOnce(&CommandBuffer) + Send + 'static) -> Result<(), Error>
++method	metal2vulkan-runtime::CommandBuffer::add_submitted_handler	pub fn add_submitted_handler(&self, handler: impl FnOnce(&CommandBuffer) + Send + 'static) -> Result<(), Error>
+ method	metal2vulkan-runtime::CommandBuffer::blit_command_encoder	pub fn blit_command_encoder(&self) -> Result<BlitCommandEncoder, Error>
+ method	metal2vulkan-runtime::CommandBuffer::commit	pub fn commit(&self) -> Result<(), Error>
+ method	metal2vulkan-runtime::CommandBuffer::compute_command_encoder	pub fn compute_command_encoder(&self, dispatch_type: DispatchType) -> Result<ComputeCommandEncoder, Error>
+@@ -6380,6 +6381,7 @@ method	metal2vulkan-runtime::Device::grant_indices	pub fn grant_indices(&self, c
+ method	metal2vulkan-runtime::Device::has_unified_memory	pub fn has_unified_memory(&self) -> bool
+ method	metal2vulkan-runtime::Device::heap_buffer_size_and_align	pub fn heap_buffer_size_and_align(&self, length: u64, _options: u64) -> SizeAndAlign
+ method	metal2vulkan-runtime::Device::heap_texture_size_and_align	pub fn heap_texture_size_and_align(&self, descriptor: &TextureDescriptor) -> Result<SizeAndAlign, Error>
++method	metal2vulkan-runtime::Device::image_memory_alignment	pub fn image_memory_alignment(&self, pixel_format: PixelFormat) -> Result<u64, Error>
+ method	metal2vulkan-runtime::Device::import_d3d11_surface	pub fn import_d3d11_surface(&self, planes: &[D3d11Plane<'_>]) -> Result<Surface, Error>
+ method	metal2vulkan-runtime::Device::import_dma_buf	#[cfg(unix)] pub fn import_dma_buf(&self, fd: std::os::fd::OwnedFd, len: u64, release: Option<Box<dyn FnOnce() + Send>>) -> Result<(Block, u32), Error>
+ method	metal2vulkan-runtime::Device::import_dma_bufs	#[cfg(unix)] pub fn import_dma_bufs(&self, chunks: Vec<(std::os::fd::OwnedFd, u64)>, release: Option<Box<dyn FnOnce() + Send>>) -> Result<(Block, u32), Error>
