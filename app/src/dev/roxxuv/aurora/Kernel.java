@@ -297,6 +297,9 @@ final class Kernel {
         }
         int beforeExtra = cmd.size();
         cmd.addAll(extra);
+        String refreshOverride = refreshOverride(extra);
+        BootTrace.note(home, "Refresh command: ikernel.args="
+                + (refreshOverride == null ? "no --refresh override" : "last --refresh " + refreshOverride));
         boolean requestsGpu = BootStats.requestsGpu(cmd);
         if (device.ios()) Locales.reduceTransparency(c, root, cpuDisplay);
         if (program.isEmpty()) cmd.add("/sbin/launchd"); else cmd.addAll(program);
@@ -359,6 +362,19 @@ final class Kernel {
             video.close();
             video = null;
         }
+    }
+
+    private static String refreshOverride(java.util.List<String> args) {
+        String value = null;
+        for (int i = 0; i < args.size(); ) {
+            String option = args.get(i++);
+            if (!option.startsWith("-")) break;
+            int width = BootStats.optionWidth(option);
+            if (i + width - 1 > args.size()) break;
+            if (width == 2 && "--refresh".equals(option)) value = args.get(i);
+            i += width - 1;
+        }
+        return value;
     }
 
     /** ikernel.args as requestsGpu reads a command: after the program's name. */

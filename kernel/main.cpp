@@ -239,6 +239,7 @@ int main(int argc, char** argv) {
   rlimit was, files;
   bool have_limits = fileport::raise_open_files(was, files);
   log_init();
+  logf("ikernel: guest refresh after argument parsing: %d Hz", hostlink::g_refresh_hz);
   if (!have_limits) logf("ikernel: cannot read open-file limit");
   else if (files.rlim_cur != was.rlim_cur || files.rlim_cur <= fileport::kPrivate)
     logf("ikernel: open files per process: %llu, was %llu%s",

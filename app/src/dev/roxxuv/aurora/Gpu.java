@@ -846,10 +846,16 @@ final class Gpu {
         // Settings' refresh rate lowers that rate, for this boot, the same way: the guest then
         // paces its frames at the limit and PanelView asks the panel for its reported rate.
         // Keep 60 Hz on small-floor GPUs (e.g. 2-core Mali-G57) so high-refresh panels do not saturate them.
-        float allowed = allowedRate(c, device, a.small);
-        int limit = RefreshMode.current(c).hz;
-        if (limit > 0 && allowed > limit) allowed = limit;
-        if (allowed >= 10) Collections.addAll(o, "--refresh", String.valueOf(Math.round(allowed)));
+        float displayCap = allowedRate(c, device, a.small);
+        RefreshMode refresh = RefreshMode.current(c);
+        float allowed = displayCap;
+        if (refresh.hz > 0 && allowed > refresh.hz) allowed = refresh.hz;
+        int selected = allowed >= 10 ? Math.round(allowed) : 60;
+        if (allowed >= 10) Collections.addAll(o, "--refresh", String.valueOf(selected));
+        BootTrace.note(home, "Refresh selection: preference=" + refresh.name()
+                + "; preference-limit=" + (refresh.hz == 0 ? "none" : refresh.hz + " Hz")
+                + "; display-cap=" + displayCap + " Hz; small-floor=" + a.small
+                + "; guest=" + selected + " Hz" + (allowed >= 10 ? "" : " (ikernel default)"));
         return o;
     }
 
